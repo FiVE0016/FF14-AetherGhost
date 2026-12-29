@@ -31,6 +31,24 @@ internal static class EvadePolicyTests
         party.Set(0,0,[]);
         check(party.Recent(8,111,700).Enemy == 0 && !party.Watching(4), "pause clears pending hits");
         var goal = Vector2.UnitX * 8;
+        check(ReturnTarget(42, 42, 0, 42, false) && ReturnTarget(42, 0, 42, 42, true) &&
+              ReturnTarget(42, 0xE0000000, 0, 42, true), "same target or confirmed unselected enemy");
+        check(!ReturnTarget(42, 7, 0, 42, true) && !ReturnTarget(42, 0, 0, 42, false) &&
+              !ReturnTarget(42, 42, 7, 42, true) && !ReturnTarget(42, 42, 0, 7, true) &&
+              !ReturnTarget(0, 0, 0, 0, true), "no return on friendly selection, lock mismatch or missing evidence");
+        check(ReturnUseful(default, new(6.9f,0), new(4.7f,0), 6, 7.4f, out var walk) &&
+              Math.Abs(walk - 4.4f / 6) < .001f, "VPR saves time to first melee range with a hitbox");
+        check(!ReturnUseful(default, new(4,0), goal, 6, 4.5f, out _) &&
+              !ReturnUseful(default, new(6.9f,0), goal, 9, 7.4f, out _) &&
+              !ReturnUseful(default, new(15,0), goal, 6, 15.5f, out _) &&
+              !ReturnUseful(default, goal, new(1,0), 6, 8.5f, out _),
+              "no return for small gains, sprinting or a short BMR leg");
+        foreach (var point in new Vector2[] { default, -goal, new(0,8), new(8,5), new(float.NaN,0) })
+            check(!ReturnUseful(default, goal, point, 6, 8.5f, out _), "return follows the actual BMR direction");
+        check(!ReturnUseful(default, goal, goal, 0, 8.5f, out _) &&
+              !ReturnUseful(default, goal, goal, 6, float.NaN, out _) &&
+              !ReturnUseful(default, goal, goal, 6, 3, out _) &&
+              !Sprint(Intent.Return, true, 2, .8f), "no invalid range, in-range jump or routine sprint");
         check(Useful(default, goal, goal, 6, 1.4f, .8f), "ahead and useful");
         foreach (var point in new Vector2[] { default, -goal, new(0,9), new(float.NaN,1), new(29,0) })
             check(!Useful(default, point, goal, 6, 1.4f, .8f), "reject unreachable/wrong direction");

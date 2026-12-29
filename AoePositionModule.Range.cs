@@ -3,6 +3,7 @@ using FFXIVClientStructs.FFXIV.Client.Game;
 using GameObject = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects.Types;
+using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Game.ClientState.Objects.Enums;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.Game.Control;
@@ -39,12 +40,15 @@ internal sealed partial class AoePositionModule
         var job = player.ClassJob.RowId;
         var inDuty = condition[ConditionFlag.BoundByDuty] || condition[ConditionFlag.BoundByDuty56] ||
             condition[ConditionFlag.BoundByDuty95];
-        var hard = targets.Target?.GameObjectId ?? 0;
+        var selected = targets.Target;
+        var hard = selected?.GameObjectId ?? 0;
         var locked = priority.ManualCombatLock();
         var hit = priority.RecentCombatAttack(now, pursuit: inDuty);
         var proposal = wrath.ProposedTarget(now, player.GameObjectId, client.TerritoryType, job);
         var picked = hard is not (0 or 0xE0000000);
-        var id = picked ? hard : inDuty && proposal != 0 ? proposal : hit.Target;
+        var ally = inDuty && selected is IPlayerCharacter && MeleeHint.EnabledJob(job, 0x3f) &&
+            CombatRangePolicy.CanTrackThroughAlly(hard, locked, proposal, hit, now);
+        var id = ally ? hit.Target : picked ? hard : inDuty && proposal != 0 ? proposal : hit.Target;
         // With no target or useful Wrath sample, only a stable, unique BMR
         // candidate can be considered. It still needs local aggro and rotation.
         var sole = id == 0 && inDuty && locked == 0
@@ -55,7 +59,7 @@ internal sealed partial class AoePositionModule
         // re-establish an attack without explicitly reselecting the enemy.
         if (hit.Target == id && hit.Confirmed) rangeSolo.ManualSelect(id);
         if (!picked && rangeSolo.IsCleared(id)) return "保留手动清空的目标。";
-        if (!CombatRangePolicy.Matches(id, hard, locked) ||
+        if ((!ally && !CombatRangePolicy.Matches(id, hard, locked)) ||
             objects.SearchById(id) is not IBattleNpc { Address: not 0, IsDead: false, CurrentHp: > 0, IsTargetable: true } enemy ||
             (enemy.StatusFlags & (StatusFlags.Hostile | StatusFlags.InCombat)) != (StatusFlags.Hostile | StatusFlags.InCombat))
             return "等待同一名可攻击的交战敌人。";
@@ -80,13 +84,15 @@ internal sealed partial class AoePositionModule
             log.Information("[战斗射程] 职业 {Job}，攻击记录 #{Action}，{Source} #{Next}，射程 {Reach} 米，原生码 {Code}，群攻判断 {Area}。",
                 job, hit.Action, source, next.Id, next.Reach, native, status);
         }
-        if (native == 0) return "下一招已在有效射程内。";
         var here = player.Position;
         var there = enemy.Position;
         var gap = Vector2.Distance(new(here.X, here.Z), new(there.X, there.Z)) - enemy.HitboxRadius;
-        if (!CombatRangePolicy.Approach(next, gap, native))
+        var melee = CombatRangePolicy.PreferMelee(job, next, gap, native);
+        if (!melee && native == 0) return "下一招已在有效射程内。";
+        if (ally && !melee) return "保留友方选择，等待近战攻击依据。";
+        if (!melee && !CombatRangePolicy.Approach(next, gap, native))
             return native == 562 ? "视线受阻，交给遮挡处理。" : "未确认超距或超出短程调整范围。";
-        var basis = hit.Confirmed ? "本人主目标伤害效果" : "自动请求已受理";
+        var basis = ally ? "保留友方选择，依据本人主目标伤害" : hit.Confirmed ? "本人主目标伤害效果" : "自动请求已受理";
         if (!recent)
         {
             var enmity = enemy.TargetObjectId == player.GameObjectId ||
@@ -102,7 +108,13 @@ internal sealed partial class AoePositionModule
             wrath.IsInvincible(enemy) || wrath.IsSightBlocked(enemy))
             return Report("目标不适用、受保护或视线受阻。", basis);
         var goal = goals.GetValue(binding, static b => new BossPositionalGoal(b));
-        return Report(goal.ApplyRange(manager, player.GameObjectId, id, duty, next.Inside), basis);
+        if (!melee) return Report(goal.ApplyRange(manager, player.GameObjectId, id, duty, next.Inside), basis);
+
+        var result = goal.ApplyMeleeRange(manager, player.GameObjectId, id, duty, next.Inside, ally ? hard : 0);
+        if (result != BossPositionalGoal.Submitted) return Report(result, basis);
+        if (!ally && native != 0 && recent && hit.Confirmed)
+            priority.Evade?.OfferMeleeReturn(id, now);
+        return Report(native == 0 ? "已建议在安全位置保持近战。" : "已建议由 BMR 选路返回安全近战范围。", basis);
 
         string Report(string result, string evidence)
         {

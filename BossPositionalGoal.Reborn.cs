@@ -81,7 +81,7 @@ internal sealed partial class BossPositionalGoal
             };
         }
 
-        internal string? Block(object hints, object player, FieldInfo forbidMovement)
+        internal string? Block(object hints, object player, FieldInfo forbidMovement, bool meleePreference)
         {
             if (instance.GetValue(null) is not { } ai || behaviour.GetValue(ai) == null ||
                 !ReferenceEquals(activeHints.GetValue(ai), hints) || config.GetValue(null) is not { } settings ||
@@ -90,7 +90,7 @@ internal sealed partial class BossPositionalGoal
             if (goalsEnabled.GetValue(hints) is not true || destination.GetValue(hints) != null ||
                 !Equals(rsr.GetValue(hints), any) || !Equals(desired.GetValue(settings), any))
                 return "让出 BMR 已有的移动或身位安排。";
-            if (danger(hints, player)) return "已让出危险区附近的移动，优先由 BMR 避险。";
+            if (!meleePreference && danger(hints, player)) return "已让出危险区附近的移动，优先由 BMR 避险。";
             return null;
         }
 

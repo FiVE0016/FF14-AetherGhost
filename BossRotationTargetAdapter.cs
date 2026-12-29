@@ -255,8 +255,8 @@ internal sealed class BossRotationTargetAdapter : IDisposable
         {
             if (BeginRotation(instance, out state))
             {
-                // MovementBlock accepts just one preference. A confirmed group
-                // plan precedes positional preparation, with range as fallback.
+                // Area coverage precedes direction. Melee reach may add a small
+                // non-directional preference without replacing either plan.
                 var area = owner.AreaPosition;
                 if (binding.Reborn && area is { Enabled: true }) area.Apply(instance, binding);
                 if (owner.Positionals is { Enabled: true } module)

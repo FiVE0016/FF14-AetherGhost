@@ -29,6 +29,9 @@ internal sealed unsafe partial class SmartEvadeModule : IDisposable
     private bool ready, disposed;
     private uint zone, job, self;
     private long sentAt;
+    private long nextReturn;
+    private ulong returnTarget;
+    private bool pendingReturn;
     private uint pending, sequence, confirmed;
     internal string Status { get; private set; } = "等待 BMR 的 PvE 避险指令。";
     internal bool ReserveAvailable => !disposed && ready && preferences.Current.SmartEvade &&
@@ -68,6 +71,7 @@ internal sealed unsafe partial class SmartEvadeModule : IDisposable
     internal void ObservePlan(Assembly assembly)
     {
         if (disposed || !framework.IsInFrameworkUpdateThread) return;
+        returnTarget = 0;
         if (source == null || !source.TryGetTarget(out var last) || last != assembly)
         {
             source = new(assembly);
@@ -75,6 +79,14 @@ internal sealed unsafe partial class SmartEvadeModule : IDisposable
             nextReady = 0;
         }
         planAt = Environment.TickCount64;
+    }
+
+    // Only the range preference submitted during this RunPlan may authorize
+    // a return. The actual movement decision is checked after RunAutomovement.
+    internal void OfferMeleeReturn(ulong target, long now)
+    {
+        if (disposed || !framework.IsInFrameworkUpdateThread) return;
+        returnTarget = EvadePolicy.Fresh(planAt, now) ? target : 0;
     }
 
     // Network hook only matches IDs. A successful local submission or visible
@@ -103,6 +115,9 @@ internal sealed unsafe partial class SmartEvadeModule : IDisposable
         self = job = zone = 0;
         ready = false;
         nextReady = nextAction = manualUntil = 0;
+        returnTarget = 0;
+        nextReturn = 0;
+        pendingReturn = false;
         Volatile.Write(ref pending, 0);
         consumed = planAt;
     }
@@ -152,10 +167,12 @@ internal sealed unsafe partial class SmartEvadeModule : IDisposable
             }
             if (!ready) { Status = "需要已适配的 BMR 完整移动并跟随自己。"; return; }
             if (CombatApproach.ManualMovement() || InputManager.IsAutoRunning()) manualUntil = now + 450;
-            if (now < nextAction || pending != 0) return;
+            if (now < nextAction || pending != 0 && !pendingReturn) return;
             var m = ActionManager.Instance();
             if (m == null || !CanSubmit(m, me, now)) { Status = "让出手动输入、读条或已有动作。"; return; }
-            if (!EvadeNavigation.TryRead(assembly, me.GameObjectId, me.Position, out var frame, out var reason))
+            var allowReturn = returnTarget != 0 && preferences.Current.MaintainCombatRange &&
+                now >= nextReturn && pending == 0;
+            if (!EvadeNavigation.TryRead(assembly, me.GameObjectId, me.Position, allowReturn, out var frame, out var reason))
             {
                 Status = reason;
                 if (reason.Contains("不兼容") || reason.Contains("手动队列") || reason.Contains("禁止位移"))

@@ -59,6 +59,18 @@ internal static class CombatRangePolicy
         return hint.Lead is 2 or 3 && Side(next.Id) == null && next.Reach <= 3;
     }
 
+    // A selected player can remain selected while a targeted attack lands on
+    // an enemy. Only actual, recent damage authorizes this walking exception.
+    internal static bool CanTrackThroughAlly(ulong hard, ulong locked, ulong proposal,
+        CombatRangeEvidence.Sample hit, long now) =>
+        hard is > 0 and < uint.MaxValue and not 0xE0000000 && hit.Target != hard &&
+        hit.Confirmed && now - hit.At is >= 0 and <= 3500 &&
+        Matches(hit.Target, proposal, locked == hard ? 0 : locked);
+
+    internal static bool PreferMelee(uint job, Strike next, float gap, uint native) =>
+        MeleeHint.EnabledJob(job, 0x3f) && next.Known && next.Reach <= 3 && float.IsFinite(gap) &&
+        (native == 0 ? gap <= next.Reach + .5f : Approach(next, gap, native));
+
     internal static bool Matches(ulong attack, ulong hard, ulong locked) =>
         attack is > 0 and < uint.MaxValue and not 0xE0000000 &&
         (hard is 0 or 0xE0000000 || hard == attack) && (locked == 0 || locked == attack);

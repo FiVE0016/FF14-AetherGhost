@@ -24,12 +24,12 @@ internal static class EvadeNavigation
         catch (Exception) { return false; }
     }
 
-    internal static bool TryRead(Assembly assembly, ulong playerId, Vector3 position, out Frame frame, out string reason)
+    internal static bool TryRead(Assembly assembly, ulong playerId, Vector3 position, bool allowReturn, out Frame frame, out string reason)
     {
         frame = default;
         try
         {
-            reason = Bridges.GetValue(assembly, static a => new(a)).Read(playerId, position, out frame);
+            reason = Bridges.GetValue(assembly, static a => new(a)).Read(playerId, position, allowReturn, out frame);
             return reason.Length == 0;
         }
         catch (Exception e)
@@ -41,7 +41,7 @@ internal static class EvadeNavigation
 
     // Points to BMR's current read buffer. Never retain beyond the synchronous callback.
     internal readonly record struct Frame(Vector2 Destination, float LeewaySeconds, float TimeToGoal,
-        float DangerIn, float Speed, DateTime Timestamp, Geometry Area)
+        float DangerIn, float Speed, DateTime Timestamp, Geometry Area, bool Returning)
     {
         internal bool Safe(Vector2 landing, float margin = .75f)
         {
@@ -51,7 +51,7 @@ internal static class EvadeNavigation
 
         internal bool SafePath(Vector2 from, Vector2 to)
         {
-            try { return Area != null && Area.SafePath(from, to); }
+            try { return Area != null && Area.SafePath(from, to, Returning); }
             catch (Exception) { return false; }
         }
     }
@@ -59,7 +59,7 @@ internal static class EvadeNavigation
     internal abstract class Geometry
     {
         internal abstract bool Safe(Vector2 point, float margin);
-        internal abstract bool SafePath(Vector2 from, Vector2 to);
+        internal abstract bool SafePath(Vector2 from, Vector2 to, bool returning);
     }
 
     private const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic |
@@ -197,12 +197,12 @@ internal static class EvadeNavigation
                 checks.Danger(danger, new(position.X, position.Z), now, out _);
         }
 
-        internal string Read(ulong playerId, Vector3 position, out Frame frame)
+        internal string Read(ulong playerId, Vector3 position, bool allowReturn, out Frame frame)
         {
             frame = default;
             if (!Active(out var ai, out var beh)) return "等待 BMR 完整移动并跟随自己";
             var h = hints.GetValue(ai)!;
-            if (zones.GetValue(h) is not IList { Count: > 0 } hazards)
+            if (zones.GetValue(h) is not IList hazards || hazards.Count == 0 && !allowReturn)
                 return "BMR 未报告危险区";
             if (noDash.GetValue(h) is not false || directions.GetValue(h) is not IList { Count: 0 } ||
                 !normal.Equals(modeItem.GetValue(special.GetValue(h))) || wantJump.GetValue(h) is not false ||
@@ -229,11 +229,15 @@ internal static class EvadeNavigation
                 return "BMR 位置或移动计划已变化";
             var state = client.GetValue(ws);
             if (flying.GetValue(state) is not false || speed.GetValue(state) is not float s || !(s is > 0 and <= 30) ||
-                leeway.GetValue(nav) is not float slack || !float.IsFinite(slack) ||
-                timeToGoal.GetValue(nav) is not float walk || !(walk is > 0 and < 60) ||
+                leeway.GetValue(nav) is not float slack || timeToGoal.GetValue(nav) is not float walk ||
                 currentTime.GetValue(ws) is not DateTime now || now == default)
                 return "BMR 缺少有效的步行时间";
-            if (!checks.Danger(hazards, src, now, out var due)) return "本人不在 BMR 危险区";
+            // Persistent danger also reports due == 0. It must retain full
+            // priority over a return, including when the walk looks easy.
+            var returning = !checks.Danger(hazards, src, now, out var due);
+            if (returning && !allowReturn) return "本人不在 BMR 危险区";
+            if (returning ? !(slack >= 0 && walk >= 0) : !float.IsFinite(slack) || !(walk is > 0 and < 60))
+                return "BMR 缺少有效的步行时间";
             // Same live ActionManagerEx as the automovement host. Inspect only,
             // never dequeue/expire the player's or the planner's selected action.
             if (amex.GetValue(ai) is not { } actions || manual.GetValue(actions) is not { } input ||
@@ -248,7 +252,7 @@ internal static class EvadeNavigation
                 return "BMR 安全地图尚未就绪";
             var geometry = checks.Bind(src, hazards, obstacles.GetValue(h)!, Point(mapCenter.GetValue(h)!),
                 bounds.GetValue(h)!, grid, w, ht, pixels, res);
-            frame = new(dest, slack, walk, due, s, now, geometry);
+            frame = new(dest, slack, walk, due, s, now, geometry, returning);
             return string.Empty;
         }
     }
@@ -331,13 +335,21 @@ internal static class EvadeNavigation
                 return true;
             }
 
-            internal override bool SafePath(Vector2 from, Vector2 to)
+            internal override bool SafePath(Vector2 from, Vector2 to, bool returning)
             {
                 if (!Finite(from) || Vector2.DistanceSquared(source, from) > .04f ||
                     !Safe(to, .75f) || !InArena(from, false)) return false;
                 var distance = Vector2.Distance(from, to);
                 if (!(distance is > 0 and <= 40)) return false;
                 var count = (int)MathF.Ceiling(distance / Math.Min(.28f, resolution * .5f));
+                if (returning)
+                {
+                    // Unlike an escape, allow no orange or timed cells, even
+                    // at the origin. Safe also checks walls and arena bounds.
+                    for (var i = 0; i < count; ++i)
+                        if (!Safe(Vector2.Lerp(from, to, (float)i / count), .5f)) return false;
+                    return true;
+                }
                 for (var i = 1; i < count; ++i)
                 {
                     var v = Vector2.Lerp(from, to, (float)i / count);

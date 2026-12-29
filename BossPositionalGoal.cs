@@ -56,7 +56,13 @@ internal sealed partial class BossPositionalGoal
         dummy = actor.GetProperty("IsStrikingDummy")!;
         forbidMovement = Field(config, "ForbidMovement");
         if (b.Reborn)
+        {
             reborn = new(assembly);
+            meleeCircle = (Func<object, float, Delegate>)typeof(BossPositionalGoal)
+                .GetMethod(nameof(CreateMeleeCircle), BindingFlags.Static | BindingFlags.NonPublic)!
+                .MakeGenericMethod(actor, Type("WPos"), Type("Angle"), side)
+                .Invoke(null, [geometry, actor.GetProperty("Position")!.GetMethod!])!;
+        }
         else
         {
             clearTarget = Field(hints, "WantClearTarget");
@@ -123,15 +129,16 @@ internal sealed partial class BossPositionalGoal
         return sole;
     }
 
-    private bool TargetAgrees(object hints, object player, ulong expected, bool allowUnselected)
+    private bool TargetAgrees(object hints, object player, ulong expected, bool allowUnselected, ulong selectedAlly = 0)
     {
         if (binding.ForcedTarget.GetValue(hints) is { } forced)
             return Equals(binding.InstanceId.GetValue(forced), expected);
         return binding.TargetId.GetValue(player) is ulong id &&
-            (id == expected || (allowUnselected && id is 0 or 0xE0000000));
+            (id == expected || (selectedAlly != 0 && id == selectedAlly) || (allowUnselected && id is 0 or 0xE0000000));
     }
 
-    private string? MovementBlock(object manager, ulong playerId, bool duty, out object hints, out object player, out object destination)
+    private string? MovementBlock(object manager, ulong playerId, bool duty, out object hints, out object player,
+        out object destination, bool meleePreference = false)
     {
         hints = player = destination = null!;
         hints = binding.Hints.GetValue(manager)!;
@@ -140,7 +147,7 @@ internal sealed partial class BossPositionalGoal
             return "等待 BossMod 同步战斗状态。";
         if (reborn != null)
         {
-            if (reborn.Block(hints, player, forbidMovement) is { } reason) return reason;
+            if (reborn.Block(hints, player, forbidMovement, meleePreference) is { } reason) return reason;
         }
         else
         {
@@ -149,14 +156,14 @@ internal sealed partial class BossPositionalGoal
                 (!duty && enabled!.GetValue(config) is not true))
                 return "BossMod 自动移动未开启或已暂停。";
         }
-        if (goals.GetValue(hints) is not ICollection { Count: 0 } empty ||
+        if (goals.GetValue(hints) is not ICollection current || (!meleePreference && current.Count != 0) ||
             movement.GetValue(hints) != null || interact.GetValue(hints) != null ||
             jump.GetValue(hints) is not false || clearTarget?.GetValue(hints) is true ||
             gaze.GetValue(hints) is not ICollection { Count: 0 } || knockbacks.GetValue(player) is not ICollection { Count: 0 } ||
             special.GetValue(hints) is not ITuple mode || Convert.ToInt32(mode[0]) != 0 ||
             recommended.GetValue(hints) is not ITuple prior || prior[0] != null)
             return "让出 BossMod 已有的移动或机制安排。";
-        destination = empty;
+        destination = current;
         return null;
     }
 

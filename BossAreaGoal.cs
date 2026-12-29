@@ -50,22 +50,63 @@ internal sealed partial class BossPositionalGoal
         }
     }
 
-    // Last resort only. Mechanics, positional goals and the combined area
-    // scorer own this frame if they already registered a destination.
-    internal string ApplyRange(object manager, ulong playerId, ulong targetId, bool duty, float distance)
+    // Use the verified static overload with Any, never the actor-follow score.
+    // BMR may read this callback on a worker after the actor has moved. Capture
+    // the circle, not the live actor, and reuse it while its geometry is unchanged.
+    private readonly Func<object, float, Delegate>? meleeCircle;
+    private Delegate? lastCircle;
+    private (Vector2 Center, float Radius) lastBounds;
+
+    private static Func<object, float, Delegate> CreateMeleeCircle<TActor, TPoint, TAngle, TSide>(
+        MethodInfo method, MethodInfo position) where TAngle : struct where TSide : struct, Enum
+    {
+        var any = Enum.Parse<TSide>("Any");
+        var circle = method.CreateDelegate<Func<TPoint, TAngle, TSide, float, float, Func<TPoint, float>>>();
+        var get = position.CreateDelegate<Func<TActor, TPoint>>();
+        return (actor, radius) =>
+        {
+            var inside = circle(get((TActor)actor), default, any, radius, 0f);
+            // Lower than BMR's 0.125 hazard cushion. The planner still controls
+            // reachability, deadlines, forbidden cells and the entire route.
+            return (Func<TPoint, float>)(p => .0625f * inside(p));
+        };
+    }
+
+    internal string ApplyMeleeRange(object manager, ulong playerId, ulong targetId, bool duty, float distance,
+        ulong selectedAlly) => Range(manager, playerId, targetId, duty, distance, true, selectedAlly);
+
+    internal string ApplyRange(object manager, ulong playerId, ulong targetId, bool duty, float distance) =>
+        Range(manager, playerId, targetId, duty, distance, false, 0);
+
+    private string Range(object manager, ulong playerId, ulong targetId, bool duty, float distance,
+        bool melee, ulong selectedAlly)
     {
         if (reborn == null || !(distance is > 0 and <= 30) || targetId is 0 or 0xE0000000)
             return "没有有效的射程目标。";
-        if (MovementBlock(manager, playerId, duty, out var hints, out var player, out var destination) is { } reason)
+        if (melee && (distance > 3 || meleeCircle == null)) return "没有有效的近战范围。";
+        if (MovementBlock(manager, playerId, duty, out var hints, out var player, out var destination, melee) is { } reason)
             return reason;
         if (!reborn.FollowingSelf) return "等待 BMR 完整移动跟随自己，关闭跟随目标。";
-        if (!TargetAgrees(hints, player, targetId, true) || HasOtherPositional(manager, duty))
+        if (!TargetAgrees(hints, player, targetId, true, selectedAlly) || HasOtherPositional(manager, duty))
             return "让出 BMR 已有的选敌与站位。";
         foreach (var enemy in binding.PotentialEnemies(hints, alternativesOnly: true))
         {
             if (enemy.Id != targetId || binding.InCombat.GetValue(enemy.Actor) is not true) continue;
             var methods = area ??= new(binding.Assembly);
-            if (!methods.TryBounds(enemy.Actor, out _, out _)) break;
+            if (!methods.TryBounds(enemy.Actor, out var center, out var radius)) break;
+            if (melee)
+            {
+                var bounds = (center, radius + distance);
+                if (destination is not IList list || !float.IsFinite(bounds.Item2)) break;
+                if (lastCircle != null && list.Contains(lastCircle)) return "本帧已提交近战偏好。";
+                if (lastCircle == null || lastBounds != bounds)
+                {
+                    lastCircle = meleeCircle!(enemy.Actor, bounds.Item2);
+                    lastBounds = bounds;
+                }
+                list.Add(lastCircle);
+                return Submitted;
+            }
             var actors = binding.Actors.GetValue(binding.World.GetValue(manager));
             var zone = methods.Single.Invoke(hints, [enemy.Actor, player, actors, distance, .5f]);
             add.Invoke(destination, [zone]);

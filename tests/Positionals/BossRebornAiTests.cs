@@ -141,6 +141,9 @@ internal static class BossRebornAiTests
             enemyId, false, 2, 3f, kind, 5f, kind == 3 ? 45f : 1f, (Func<ulong, bool>)(_ => true)]), submitted);
         bool Keep(float radius = 2.6f) => Equals(goalType.GetMethod("ApplyRange", Instance)!.Invoke(goal,
             [manager, playerId, enemyId, false, radius]), submitted);
+        bool Melee(ulong ally = 0, float radius = 2.64f) =>
+            Equals(goalType.GetMethod("ApplyMeleeRange", Instance)!.Invoke(goal,
+                [manager, playerId, enemyId, false, radius, ally]), submitted);
         float Score(float x, float z) => (float)((Delegate)goals[0]!).DynamicInvoke(Activator.CreateInstance(B("WPos"), [x, z]))!;
         try
         {
@@ -156,7 +159,7 @@ internal static class BossRebornAiTests
             Set(config, "ForbidMovement", false);
             Set(hints, "_forcedMovement", Vector3.UnitX);
             Probe(false, "forced movement");
-            check(!Apply() && !Keep(), "BMR respects forced movement");
+            check(!Apply() && !Keep() && !Melee(), "BMR respects forced movement");
             Set(hints, "_forcedMovement", null);
             Set(config, "FollowTarget", false);
             var forbidden = (IList)Read(hints, "ForbiddenZones")!;
@@ -171,10 +174,28 @@ internal static class BossRebornAiTests
             Probe(false, "standing in danger");
             check(!Keep() && !Apply() && goals.Count == 0 && forbidden.Count == 1,
                 "BMR danger underneath suppresses both range and positionals even before detonation");
+            var hazard = forbidden[0];
+            check(Melee() && !Melee() && goals.Count == 1 && forbidden.Count == 1 && Equals(forbidden[0], hazard),
+                "even a fully covered ring does not remove hazards, stack goals or force movement");
+            Probe(false, "soft reach is not a True North authorization in danger");
+            goals.Clear();
             forbidden.Clear();
             Circle(4.6f, 4);
             check(!Keep() && !Apply() && goals.Count == 0, "BMR standing at unsafe grid edge yields");
             forbidden.Clear();
+            Circle(4.6f, 4);
+            check(Melee() && Score(-3.63f, 0) == .0625f && Score(-3.65f, 0) == 0 && forbidden.Count == 1 &&
+                Read(hints, "_forcedMovement") == null, "safe side of a partial ring is a weak direction-free preference");
+            Set(enemy, "PosRot", new Vector4(10, 0, 0, 0));
+            check(Score(0, 0) == .0625f && Score(10, 0) == 0, "async navigation retains immutable enemy snapshot");
+            goals.Clear();
+            check(Melee() && Score(10, 0) == .0625f && Score(0, 0) == 0, "moving boss refreshes the next snapshot");
+            goals.Clear();
+            Set(enemy, "PosRot", Vector4.Zero);
+            forbidden.Clear();
+            Set(hints, "GoalZonesEnabled", false);
+            check(!Melee(), "disabled BMR goals reject melee even near hazards");
+            Set(hints, "GoalZonesEnabled", true);
             Circle(15, 4);
             Probe(true, "distant hazards permit preparation without a submitted goal");
             check(Keep(5.5f) && Score(6.49f, 0) > 0 && Score(6.51f, 0) == 0,
@@ -188,26 +209,35 @@ internal static class BossRebornAiTests
             goals.Clear();
             Set(config, "FollowTarget", true);
             Probe(false, "native target following");
-            check(!Keep(), "BMR active native follow yields");
+            check(!Keep() && !Melee(), "BMR active native follow yields");
             Set(config, "FollowTarget", false);
             Set(ai, "MasterSlot", 2);
             Probe(false, "party member following");
-            check(!Keep(), "BMR does not interrupt explicit party following");
+            check(!Keep() && !Melee(), "BMR does not interrupt explicit party following");
             Set(ai, "MasterSlot", 0);
             Set(player, "TargetID", playerId + 1);
             Probe(false, "different selected target");
-            check(!Keep(), "BMR does not chase a previous target");
+            check(!Keep() && !Melee() && !Melee(playerId + 2), "BMR does not chase a previous target");
+            check(Melee(playerId + 1) && Equals(Read(player, "TargetID"), playerId + 1) &&
+                Read(hints, "_forcedTarget") == null, "verified ally remains selected while positioning on actual damage");
+            goals.Clear();
+            Set(hints, "_forcedTarget", player);
+            check(!Melee(playerId + 1), "conflicting forced target beats ally exception");
+            Set(hints, "_forcedTarget", null);
             Set(player, "TargetID", enemyId);
             Set(enemy, "IsAlly", true);
-            check(!Keep(), "BMR ally is never a range goal");
+            check(!Keep() && !Melee(), "BMR ally is never a range goal");
             Set(enemy, "IsAlly", false);
             Set(enemy, "InCombat", false);
             Probe(false, "unengaged enemy");
-            check(!Keep(), "BMR unengaged enemy is never a range goal");
+            check(!Keep() && !Melee(), "BMR unengaged enemy is never a range goal");
             Set(enemy, "InCombat", true);
             Probe(true, "selected enemy before a directional preference");
             check(Apply() && goals.Count == 1 && Score(0, -3) > Score(3, 0) && !Apply(), "BMR native rear score and goal ownership");
             Probe(false, "existing directional goal preserved");
+            var directional = goals[0];
+            check(Melee() && !Melee() && goals.Count == 2 && ReferenceEquals(directional, goals[0]) &&
+                Score(0, -3) > Score(3, 0), "keep higher priority directional score and add only one soft ring");
             goals.Clear();
             var preset = Activator.CreateInstance(B("Autorotation.Preset"), ["Movement Only"])!;
             var tracks = (IList)Read(preset, "Modules")!;
@@ -224,7 +254,7 @@ internal static class BossRebornAiTests
                 var choices = (IList)Read(item!, field)!;
                 choices.Add(Blank("Autorotation.Preset+ModuleSetting"));
                 Probe(false, "configured " + field + " track");
-                check(!Apply() && goals.Count == 0, "BMR yields to a configured " + field + " track");
+                check(!Apply() && !Melee() && goals.Count == 0, "BMR yields to a configured " + field + " track");
                 choices.Clear();
             }
             Set(ai, "<Preset>k__BackingField", null);
@@ -247,7 +277,7 @@ internal static class BossRebornAiTests
             Probe(false, "positional-only needs selection", solo: true);
             Set(player, "TargetID", enemyId);
             AddEnemy(enemyId + 1, 1);
-            check(!Area(2) && !Keep(), "BMR positional-only mode excludes range and AoE movement");
+            check(!Area(2) && !Keep() && !Melee(), "BMR positional-only mode excludes range and AoE movement");
             Set(config, "MovementMode", Enum.Parse(B("AI.AIMovementMode"), "Full"));
             Probe(false, "ambiguous targets", confirmed: false);
             Probe(true, "confirmed attack on selected enemy among several");

@@ -23,6 +23,31 @@ internal static class CombatRangeTests
             !CombatRangePolicy.MayResume(false, true, true, true, false, -1) &&
             !CombatRangePolicy.MayResume(true, false, true, true, true, 6000),
             "selection alone, overworld and paused rotation do not authorize a new chase");
+        var vpr = new CombatRangePolicy.Strike(34606, 3);
+        foreach (uint job in new uint[] { 20, 22, 30, 34, 39, 41 })
+        {
+            var primary = new CombatRangePolicy.Strike(CombatRangePolicy.Primary(job), 3);
+            check(CombatRangePolicy.PreferMelee(job, primary, 2.4f, 0) &&
+                CombatRangePolicy.PreferMelee(job, primary, -1, 0) &&
+                CombatRangePolicy.PreferMelee(job, primary, 7.4f, 566), "maintain and recover melee " + job);
+        }
+        check(!CombatRangePolicy.PreferMelee(41, new(34633, 20), 7.4f, 0) &&
+            !CombatRangePolicy.PreferMelee(41, vpr, 7.4f, 562) &&
+            !CombatRangePolicy.PreferMelee(41, vpr, 7.4f, 0) &&
+            !CombatRangePolicy.PreferMelee(41, vpr, 31, 566) &&
+            !CombatRangePolicy.PreferMelee(41, vpr, float.NaN, 0) &&
+            !CombatRangePolicy.PreferMelee(19, new(9, 3), 2.4f, 0) &&
+            !CombatRangePolicy.PreferMelee(23, vpr, 2.4f, 0), "no forced melee for a real ranged phase, blocked, invalid or other job");
+        const ulong ally = 0x10000002;
+        var damage = new CombatRangeEvidence.Sample(hit, 34632, 100, true);
+        check(CombatRangePolicy.CanTrackThroughAlly(ally, ally, hit, damage, 3600) &&
+            CombatRangePolicy.CanTrackThroughAlly(ally, 0, 0, damage, 300) &&
+            !CombatRangePolicy.CanTrackThroughAlly(ally, ally, 0, damage, 3601) &&
+            !CombatRangePolicy.CanTrackThroughAlly(ally, ally, 0, damage with { Confirmed = false }, 300) &&
+            !CombatRangePolicy.CanTrackThroughAlly(ally, hit + 1, 0, damage, 300) &&
+            !CombatRangePolicy.CanTrackThroughAlly(ally, ally, hit + 1, damage, 300) &&
+            !CombatRangePolicy.CanTrackThroughAlly(ally, ally, 0, default, 300),
+            "selected party member: follow only fresh actual damage with no other enemy lock or proposal");
         var evidence = new CombatRangeEvidence();
         evidence.SetScope(111, 781, 35);
         var recording = evidence.Watch(111)!;

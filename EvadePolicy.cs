@@ -6,7 +6,27 @@ namespace LocalToolkit;
 // first clear point on the active BMR segment, not the final DPS destination.
 internal static class EvadePolicy
 {
-    internal enum Intent { Walk, Prefer, Urgent }
+    internal enum Intent { Walk, Prefer, Urgent, Return }
+
+    internal static bool ReturnTarget(ulong offer, ulong selected, ulong locked, ulong hit, bool confirmed) =>
+        offer is > 0 and < uint.MaxValue and not 0xE0000000 && offer == hit &&
+        (selected == offer || selected is 0 or 0xE0000000 && confirmed) && (locked == 0 || locked == offer);
+
+    // An ordinary walk may have unlimited slack or no ETA. Compare time to the
+    // first point in melee reach, never the time to reach the enemy's centre.
+    internal static bool ReturnUseful(Vector2 from, Vector2 landing, Vector2 goal, float speed, float gap,
+        out float walk)
+    {
+        var leg = goal - from;
+        var dash = landing - from;
+        var length = dash.Length();
+        walk = 0;
+        if (!(speed is > 0 and <= 30) || !(gap is > 3 and <= 30) || !(length is > 0 and <= 30) ||
+            !(leg.Length() is > .3f and < 80) || Vector2.Dot(dash, leg) < .9f * length * leg.Length() ||
+            Vector2.DistanceSquared(landing, goal) > 3.25f * 3.25f) return false;
+        walk = Math.Min(gap - 3, leg.Length()) / speed;
+        return walk >= .18f + length / 42f + .30f;
+    }
 
     internal static Intent Decide(bool prefer, float due, float leeway, float walk, float frameAge)
     {
