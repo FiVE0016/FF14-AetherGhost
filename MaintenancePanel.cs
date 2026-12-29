@@ -592,7 +592,7 @@ internal static partial class MaintenancePanel
 
     internal static Action CreateItems(AutoPotionModule? autoPotion, GlamourOutfitModule? glamourOutfits,
         CabinetAutoStore? cabinetAutoStore, ToolboxPreferences preferences, AutoGearsetModule? autoGearset,
-        MarketPriceModule? marketPrices)
+        MarketPriceModule? marketPrices, AutoRepair? autoRepair)
     {
         var sections = new ToolSections();
         sections.Add("国服比价", () =>
@@ -624,6 +624,26 @@ internal static partial class MaintenancePanel
             if (gearsetSaveError != null) ImGui.TextWrapped(gearsetSaveError);
             if (autoGearset == null) ImGui.TextWrapped("套装更新未加载，请查看卫月日志。");
             else if (enabled) ImGui.TextWrapped(autoGearset.Status);
+        });
+
+        string? repairError = null;
+        sections.Add("自动修理", () =>
+        {
+            var enabled = preferences.Current.AutoRepairAtNpc;
+            if (ToolboxUi.Toggle(MaintenanceHelpTopics.Repair.Title, ref enabled))
+            {
+                try
+                {
+                    if (autoRepair != null) autoRepair.SetEnabled(enabled);
+                    else preferences.Update(next => next.AutoRepairAtNpc = enabled);
+                    repairError = null;
+                }
+                catch (Exception error) { repairError = $"设置保存失败。{DiagnosticPrivacy.Error(error)}"; }
+            }
+            ToolboxHelp.Inline(MaintenanceHelpTopics.Repair);
+            ImGui.TextWrapped("按 NPC 报价自动支付金币，逐页修理身上和兵装库里的受损装备。普通背包不参与。");
+            if (repairError != null) ImGui.TextWrapped(repairError);
+            ImGui.TextWrapped(autoRepair?.Status ?? "自动修理未加载，请查看卫月日志。");
         });
 
         sections.Add("自动喝药", () =>

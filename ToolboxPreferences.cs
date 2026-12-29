@@ -128,6 +128,8 @@ public sealed class Configuration : IPluginConfiguration
     public bool ApproachBlockedTarget { get; set; }
     public HashSet<string> WorldFavorites { get; set; } = [];
     public uint WorldVisitHub { get; set; }
+    public HashSet<string> TravelFavorites { get; set; } = [];
+    public uint TravelInn { get; set; }
     public bool WorldVisitDiagnostics { get; set; } = true;
     public int FlagFare { get; set => field = value is >= 0 and <= 2 ? value : FlagRoute.FreeOnly; }
     public int FlagMount { get; set => field = value is >= -1 and <= ushort.MaxValue ? value : 0; }
@@ -135,6 +137,7 @@ public sealed class Configuration : IPluginConfiguration
     public bool MarketHover { get; set; }
     public bool MarketSplitQuality { get; set; } = true;
     public bool AutoBestGearset { get; set; }
+    public bool AutoRepairAtNpc { get; set; } = true;
     public bool AutoStoreGlamourOutfits { get; set; }
     public bool AutoStoreCabinetItems { get; set; }
     public bool AutoStoreModifiedCabinetItems { get; set; }
@@ -176,6 +179,7 @@ public sealed class Configuration : IPluginConfiguration
         if (legacyFields != null) copy.legacyFields = new Dictionary<string, Newtonsoft.Json.Linq.JToken>(legacyFields);
         copy.OverviewTools = OverviewTools?.ToArray();
         copy.WorldFavorites = new(WorldFavorites ?? []);
+        copy.TravelFavorites = new(TravelFavorites ?? []);
         copy.FavoriteTools = new(FavoriteTools ?? [], StringComparer.Ordinal);
         copy.FavoritePlugins = new(FavoritePlugins ?? [], StringComparer.OrdinalIgnoreCase);
         copy.CliffDashDirections = new(CliffDashDirections ?? []);

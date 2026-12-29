@@ -39,6 +39,7 @@ public sealed partial class Plugin : IDisposable
     private readonly MarketPriceModule? marketPrices;
     private readonly AutoPotionModule? autoPotion;
     private readonly AutoGearsetModule? autoGearset;
+    private readonly AutoRepair? autoRepair;
     private readonly IdleKeepAlive? idleKeepAlive;
     private readonly SessionShortcuts? session;
     private readonly DeveloperModeNotice? developerModeNotice;
@@ -101,7 +102,7 @@ public sealed partial class Plugin : IDisposable
                 navigation.WorldVisit = new(pi, navigation, framework, commands, chat, preferences, condition, clientState,
                     playerState, objects, data, gameGui, evaluator, log, party);
             }
-            catch (Exception ex) { log.Warning("[快速跨服] 加载失败。{Reason}", DiagnosticPrivacy.Error(ex)); }
+            catch (Exception ex) { log.Warning("[一键旅行] 加载失败。{Reason}", DiagnosticPrivacy.Error(ex)); }
             try { navigation.Flag = new(pi, navigation, framework, clientState, playerState, objects, condition, chat, commands,
                 log, preferences, data, gameGui, party); }
             catch (Exception ex) { log.Warning("[前往旗标] 加载失败。{Reason}", DiagnosticPrivacy.Error(ex)); }
@@ -351,6 +352,15 @@ public sealed partial class Plugin : IDisposable
 
         try
         {
+            autoRepair = new AutoRepair(preferences, framework, gameGui, clientState, condition, playerState, log, data, objects);
+        }
+        catch (Exception ex)
+        {
+            log.Warning("[自动修理] 加载失败。{Reason}", DiagnosticPrivacy.Error(ex));
+        }
+
+        try
+        {
             autoGearset = new AutoGearsetModule(preferences, framework, clientState, condition, objects, log, interop, data, gameGui);
         }
         catch (Exception ex)
@@ -394,7 +404,7 @@ public sealed partial class Plugin : IDisposable
                     idleKeepAlive, session, daily, developerModeNotice),
                 MaintenancePanel.CreateCombat(targetPriority, sheathedAutomation, incomingAutoTarget, movementCast, wrathTankTarget,
                     playerUtility, daily, positionals, jobGauges, cliffGuard, quickPanel, areaPosition, bossSwitch, navigation, combatApproach, roleHotbar, minimapLayer, pi),
-                MaintenancePanel.CreateItems(autoPotion, glamourOutfits, cabinetAutoStore, preferences, autoGearset, marketPrices),
+                MaintenancePanel.CreateItems(autoPotion, glamourOutfits, cabinetAutoStore, preferences, autoGearset, marketPrices, autoRepair),
                 () =>
                 {
                     if (translations != null) translations.Draw();
@@ -463,6 +473,7 @@ public sealed partial class Plugin : IDisposable
         playerUtility?.Dispose();
         idleKeepAlive?.Dispose();
         marketPrices?.Dispose();
+        autoRepair?.Dispose();
         autoGearset?.Dispose();
         autoPotion?.Dispose();
         cabinetAutoStore?.Dispose();

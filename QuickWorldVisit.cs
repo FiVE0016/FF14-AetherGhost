@@ -57,8 +57,8 @@ internal sealed partial class QuickWorldVisit : IDisposable
     private long next, deadline, stable, requested;
     private VisitInputStamp visitInputs;
     private string lastTrace = "";
-    private string status = "选择服务器后开始跨界访问。";
-    internal bool Active => target.Id != 0;
+    private string status = "";
+    internal bool Active => target.Id != 0 || journey != Trip.None;
     internal bool Registered => registered;
 
     internal QuickWorldVisit(IDalamudPluginInterface pi, NavigationManager navigation, IFramework framework,
@@ -76,6 +76,9 @@ internal sealed partial class QuickWorldVisit : IDisposable
         this.player = player;
         this.objects = objects;
         this.gui = gui;
+        this.data = data;
+        toRoom = pi.GetIpcSubscriber<uint, Dictionary<string, object>, Task>("MappingTheRealm.PathToTerritory");
+        roomGate = new(toRoom);
         crystals = new(data, objects, client, flags, gui, party);
         this.log = log;
         worlds = WorldVisitCatalog.Build(data.GetExcelSheet<World>());
@@ -90,7 +93,11 @@ internal sealed partial class QuickWorldVisit : IDisposable
         stopGate = new(stop);
         registered = commands.AddHandler(Command, new CommandInfo(Handle)
         {
-            AllowedInMacros = true, HelpMessage = "打开一键跨服。输入服务器全名、home 回原服、stop 停止。"
+            AllowedInMacros = true, HelpMessage = "打开一键旅行的跨服页。输入服务器全名、home 回原服、stop 停止。"
+        });
+        travelRegistered = commands.AddHandler(TravelCommand, new CommandInfo(HandleTravel)
+        {
+            AllowedInMacros = true, HelpMessage = "一键旅行。inn 回旅馆，tp 水晶名或编号，world 服务器名，home 回原服，flag 前往旗标，stop 停止。"
         });
         framework.Update += Tick;
         if (prefs.Current.WorldVisitDiagnostics)
@@ -101,7 +108,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
     {
         if (disposed) return;
         var value = text.Trim();
-        if (value.Length == 0) { commands.ProcessCommand("/windowfix world"); return; }
+        if (value.Length == 0) { page = Page.World; commands.ProcessCommand("/windowfix world"); return; }
         if (value.Equals("stop", StringComparison.OrdinalIgnoreCase) || value == "停止") { Cancel(); return; }
         Request(value);
     }
@@ -110,7 +117,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
     {
         if (disposed) return;
         if (navigation.Flag?.Busy == true) { chat.Print("[机灵] 请先停止前往旗标，再发起跨服。"); return; }
-        if (Active) { chat.Print("[机灵] 已有跨服行程，请先停止。"); return; }
+        if (Active) { chat.Print("[机灵] 已有旅行正在进行，请先停止。"); return; }
         if (!client.IsLoggedIn || player.ContentId == 0) { End("等待角色登录。"); return; }
         var destination = WorldVisitCatalog.Resolve(worlds, value, player.HomeWorld.RowId);
         if (destination.Id == 0) { End("没有匹配的国服服务器，请输入全名。"); return; }
@@ -156,12 +163,18 @@ internal sealed partial class QuickWorldVisit : IDisposable
 
     private void Tick(IFramework f)
     {
-        if (!Active || disposed || f.IsFrameworkUnloading) return;
-        try { Update(Environment.TickCount64); }
+        if (disposed || f.IsFrameworkUnloading) return;
+        try
+        {
+            var now = Environment.TickCount64;
+            if (Active) Update(now);
+            else if (refreshQuotes && now >= refreshAt) RefreshQuotes(now);
+        }
         catch (Exception ex)
         {
             log.Warning("[快速跨服] {Reason}", DiagnosticPrivacy.Error(ex));
-            End("无法核实跨服状态，已停止，未重复提交。");
+            if (Active) End("无法核实旅行状态，已停止，未重复提交。");
+            else { refreshQuotes = false; available = []; refreshAt = Environment.TickCount64 + 10000; }
         }
     }
 
@@ -172,6 +185,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
         if (flags[ConditionFlag.LoggingOut] || (!loading && !client.IsLoggedIn) ||
             player.ContentId != 0 && player.ContentId != character)
         { End("角色状态变化，已停止。"); return; }
+        if (loading && journey == Trip.Crystal && transfer != null) sawLoading = true;
         var manual = Manual(loading, started && !submitted && !menu.Submitted);
         var actions = prefs.ManualActions;
         if (manual == null && actions != null && actions.VisitInputs != visitInputs && !submitted && !menu.Submitted)
@@ -235,6 +249,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
             provider = null;
             requested = now;
         }
+        if (journey != Trip.None) { ContinueTravel(now); return; }
         if (transfer is { } direct)
         {
             if (now - requested >= 90_000) { End("等待直达大水晶超时，未重复传送。"); return; }
@@ -403,7 +418,8 @@ internal sealed partial class QuickWorldVisit : IDisposable
     private void Cancel()
     {
         if (!Active) return;
-        End(submitted || menu.Submitted ? "停止等待，游戏可能仍会完成跨界，请在原生窗口管理排队。" : "已让出操作，停止本次跨服。");
+        End(submitted || menu.Submitted ? "停止等待，游戏可能仍会完成跨界，请在原生窗口管理排队。" :
+            transfer != null ? "停止观察，已提交的传送仍可能完成。" : "已让出操作，停止本次旅行。");
     }
 
     private void End(string reason)
@@ -423,6 +439,11 @@ internal sealed partial class QuickWorldVisit : IDisposable
         menu.Reset();
         lastTrace = "";
         target = default;
+        journey = Trip.None;
+        destinationRoom = default;
+        chosenCrystal = null;
+        sawLoading = false;
+        refreshAt = 0;
         transfer = null;
         started = atHub = submitted = false;
         if (!disposed) chat.Print($"[机灵] {reason}");
@@ -434,6 +455,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
         disposed = true;
         framework.Update -= Tick;
         if (registered) commands.RemoveHandler(Command);
+        if (travelRegistered) commands.RemoveHandler(TravelCommand);
         if (Active) Cancel();
     }
 }

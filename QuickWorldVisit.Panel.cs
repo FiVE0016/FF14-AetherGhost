@@ -5,7 +5,13 @@ namespace LocalToolkit;
 
 internal sealed partial class QuickWorldVisit
 {
-    internal const string Title = "一键跨服";
+    internal const string Title = "一键旅行";
+    private enum Page { Crystals, Inn, World, Flag }
+    private Page page;
+    private static string CrystalKey(uint id) => id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    internal void OpenTravelPage(bool world) => page = world ? Page.World : Page.Crystals;
+    private string crystalFilter = "";
+    private bool savedOnly, byPrice;
     private string filter = "";
     private string saveIssue = "";
     private static string HubLabel(uint id) => id switch { 2 => "森都", 9 => "沙都", 8 => "海都", _ => "自动" };
@@ -17,27 +23,187 @@ internal sealed partial class QuickWorldVisit
         try { prefs.Update(change); saveIssue = ""; }
         catch (Exception ex)
         {
-            saveIssue = "未能保存跨服设置，原配置已保留。";
+            saveIssue = "未能保存旅行设置，原配置已保留。";
             log.Warning("[快速跨服] {Error}", DiagnosticPrivacy.Error(ex));
         }
     }
 
     internal void Draw()
     {
-        var here = player.CurrentWorld.RowId;
-        var home = player.HomeWorld.RowId;
-        ImGui.TextColored(ToolboxUi.Accent, $"当前 · {Name(here)}    原服 · {Name(home)}");
+        ImGui.TextColored(ToolboxUi.Accent, $"当前 · {Name(player.CurrentWorld.RowId)}    原服 · {Name(player.HomeWorld.RowId)}");
         ToolboxHelp.Inline(ToolboxHelp.WorldVisit);
-        if (navigation?.VisitNotice(panel: true) is { } notice)
-            ImGui.TextWrapped($"同城可用 Navex 或 vnavmesh 步行。跨区直达所选水晶沿用旗标费用设置。其他交通需要 MTR。{notice}");
-        ImGui.TextWrapped(status);
         if (saveIssue.Length > 0) ImGui.TextWrapped(saveIssue);
-        if (!registered) ImGui.TextWrapped("跨服命令已被占用，仅可用本页面按钮。");
+        if (status.Length > 0) ImGui.TextWrapped(status);
+        if (!travelRegistered) ImGui.TextWrapped("旅行命令已被占用，请使用本页按钮。");
         if (Active)
         {
-            if (ImGui.Button(submitted ? "停止观察排队" : "停止跨服行程")) Cancel();
+            if (ImGui.Button(submitted ? "停止观察排队" : "停止旅行")) Cancel();
             return;
         }
+        if (navigation.Flag is { Busy: true } running)
+        {
+            ImGui.TextWrapped(running.Status);
+            if (ImGui.Button("停止前往旗标")) running.Toggle();
+            return;
+        }
+
+        void Tab(Page value, string label)
+        {
+            if (value != Page.Crystals) ImGui.SameLine();
+            var width = ImGui.CalcTextSize(label).X + 2 * ImGui.GetStyle().FramePadding.X;
+            if (value == page) ImGui.PushStyleColor(ImGuiCol.Button, ToolboxUi.Selected);
+            var selected = value == page;
+            try { if (ImGui.Button(label, new Vector2(width, 0))) page = value; }
+            finally { if (selected) ImGui.PopStyleColor(); }
+        }
+        Tab(Page.Crystals, "传送");
+        Tab(Page.Inn, "回旅馆");
+        Tab(Page.World, "跨服");
+        Tab(Page.Flag, "旗标");
+        ImGui.Separator();
+        if (page == Page.World) { DrawWorlds(); return; }
+        if (page == Page.Flag)
+        {
+            if (navigation.Flag is not { } flag) { ImGui.TextWrapped("旗标功能未就绪。"); return; }
+            if (ImGui.Button("前往旗标所在地")) flag.Toggle();
+            ImGui.TextWrapped(flag.Status);
+            flag.DrawSettings();
+            return;
+        }
+
+        var current = prefs.Current.FlagFare;
+        ImGui.SetNextItemWidth(9 * ImGui.GetFontSize());
+        if (ImGui.BeginCombo("费用策略", FlagRoute.FareName(current)))
+        {
+            try
+            {
+                for (int i = FlagRoute.Fastest; i <= FlagRoute.FreeOnly; i++)
+                {
+                    var mode = i;
+                    if (ImGui.Selectable(FlagRoute.FareName(mode), mode == current)) Save(c => c.FlagFare = mode);
+                }
+            }
+            finally { ImGui.EndCombo(); }
+        }
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("与旗标路线共用。旅馆会比较路线，指定水晶按实时报价直达。");
+        if (page == Page.Inn) DrawInns();
+        else DrawCrystals();
+    }
+
+    private void DrawInns()
+    {
+        if (navigation.VisitNotice(panel: true) is { } notice) ImGui.TextWrapped(notice);
+        ImGui.TextWrapped("优先当前主城，在外地按已解锁主城的水晶报价选旅馆。可指定一家，使用 MappingTheRealm 进入客房。");
+        ImGui.TextWrapped("沿用旗标坐骑和费用策略。组队时不用大水晶，旅馆本身免费，途中可能产生交通费。");
+        var id = prefs.Current.TravelInn;
+        var preferred = Inns.FirstOrDefault(r => r.Id == id);
+        ImGui.SetNextItemWidth(MathF.Min(ImGui.GetContentRegionAvail().X, ImGui.GetFontSize() * 24));
+        if (ImGui.BeginCombo("##preferredInn", id == 0 ? "自动选择旅馆" :
+            preferred.Id != 0 ? preferred.Label : "请选择旅馆"))
+        {
+            try
+            {
+                if (ImGui.Selectable("自动选择旅馆", id == 0)) Save(c => c.TravelInn = 0);
+                foreach (var room in Inns)
+                    if (ImGui.Selectable(room.Label, room.Id == id)) Save(c => c.TravelInn = room.Id);
+            }
+            finally { ImGui.EndCombo(); }
+        }
+        if (ImGui.Button("返回旅馆")) BeginTravel(Trip.Inn);
+        ImGui.Separator();
+        foreach (var room in Inns)
+        {
+            if (ImGui.Selectable(room.Label + (room.Id == client.TerritoryType ? " · 当前" : ""), false))
+                BeginTravel(Trip.Inn, room.Id.ToString());
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip($"仅此次前往{room.Name}，不更改常用旅馆。");
+        }
+    }
+
+    private void DrawCrystals()
+    {
+        var current = CurrentList;
+        if (!current || Environment.TickCount64 >= refreshAt) refreshQuotes = true;
+        if (ImGui.Button("刷新报价")) { refreshQuotes = true; refreshAt = 0; }
+        ImGui.SameLine();
+        ImGui.Checkbox("仅收藏", ref savedOnly);
+        ImGui.SameLine();
+        ImGui.Checkbox("按价格", ref byPrice);
+        ImGui.SetNextItemWidth(MathF.Min(ImGui.GetContentRegionAvail().X, ImGui.GetFontSize() * 27));
+        ImGui.InputTextWithHint("##crystalSearch", "搜索水晶名称、地图或编号", ref crystalFilter, 64);
+        if (!current || available.Length == 0)
+        {
+            ImGui.TextWrapped("等待已解锁的普通水晶和实时报价。");
+            return;
+        }
+        var grouped = crystals.InParty;
+        if (grouped) ImGui.TextWrapped("组队期间暂停直接传送，避免向队友发送邀请。");
+        else ImGui.TextWrapped(prefs.Current.FlagFare == FlagRoute.FreeOnly
+            ? "当前不许付款，仅能前往零金币水晶。"
+            : "点击传送按游戏报价直接出发，可能消耗金币。游戏确认窗口由你处理。");
+        var (id, save) = CrystalList(available, areas, prefs.Current.TravelFavorites, crystalFilter.Trim(),
+            savedOnly, byPrice, grouped, prefs.Current.FlagFare == FlagRoute.FreeOnly);
+        if (id == 0) return;
+        if (save) Save(c =>
+        {
+            c.TravelFavorites ??= [];
+            var key = CrystalKey(id);
+            if (!c.TravelFavorites.Add(key)) c.TravelFavorites.Remove(key);
+        });
+        else if (available.FirstOrDefault(q => q.Id == id) is { } quote) BeginTravel(Trip.Crystal, quote: quote);
+    }
+
+    private static (uint, bool) CrystalList(Wayfinder.AetheryteQuote[] quotes, Dictionary<uint, string> zones,
+        HashSet<string>? saved, string query, bool only, bool price, bool grouped, bool freeOnly)
+    {
+        var rows = quotes.Where(q => (!only || saved?.Contains(CrystalKey(q.Id)) == true) &&
+            TravelCatalog.Matches(q.Id, q.Name, zones.GetValueOrDefault(q.Territory, ""), query));
+        var sorted = rows.OrderByDescending(q => !price && saved?.Contains(CrystalKey(q.Id)) == true)
+            .ThenBy(q => price ? q.Cost : 0).ThenBy(q => q.Name, StringComparer.CurrentCulture).ThenBy(q => q.Id);
+        var count = 0;
+        var wide = ImGui.GetContentRegionAvail().X >= 29 * ImGui.GetFontSize();
+        if (!ImGui.BeginTable("##travelCrystals", 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.NoSavedSettings)) return default;
+        (uint, bool) result = default;
+        try
+        {
+            ImGui.TableSetupColumn("目的地", ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, ImGui.GetFontSize() * (wide ? 13 : 6));
+            foreach (var q in sorted)
+            {
+                count++;
+                ImGui.TableNextRow();
+                if (!ImGui.TableNextColumn()) continue;
+                ImGui.PushID((int)q.Id);
+                try
+                {
+                    var starred = saved?.Contains(CrystalKey(q.Id)) == true;
+                    if (starred) ImGui.TextColored(ToolboxUi.Accent, q.Name);
+                    else ImGui.TextUnformatted(q.Name);
+                    if (ImGui.IsItemHovered()) ImGui.SetTooltip($"{q.Name}  #{q.Id}\n{zones.GetValueOrDefault(q.Territory, "")}");
+                    if (wide && ImGui.GetContentRegionAvail().X > ImGui.CalcTextSize(q.Name).X + 9 * ImGui.GetFontSize())
+                        ImGui.SameLine();
+                    ImGui.TextDisabled(q.Cost == 0 ? "免费" : $"{q.Cost:N0} 金币");
+                    ImGui.TableNextColumn();
+                    ImGui.BeginDisabled(grouped || freeOnly && q.Cost != 0);
+                    try { if (ImGui.Button("传送")) result = (q.Id, false); }
+                    finally { ImGui.EndDisabled(); }
+                    if (wide) ImGui.SameLine();
+                    if (ImGui.Button(starred ? "取消收藏" : "收藏")) result = (q.Id, true);
+                }
+                finally { ImGui.PopID(); }
+            }
+        }
+        finally { ImGui.EndTable(); }
+        if (count == 0) ImGui.TextDisabled("没有匹配的水晶。");
+        return result;
+    }
+
+    private void DrawWorlds()
+    {
+        var here = player.CurrentWorld.RowId;
+        var home = player.HomeWorld.RowId;
+        if (navigation?.VisitNotice(panel: true) is { } notice)
+            ImGui.TextWrapped($"同城可用 Navex 或 vnavmesh 步行。跨区直达所选水晶沿用旗标费用设置。其他交通需要 MTR。{notice}");
+        if (!registered) ImGui.TextWrapped("跨服命令已被占用，仅可用本页面按钮。");
         ImGui.BeginDisabled(home == 0 || home == here);
         try { if (ImGui.Button("一键回原服")) Request("home"); }
         finally { ImGui.EndDisabled(); }

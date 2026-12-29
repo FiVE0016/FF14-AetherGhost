@@ -135,4 +135,29 @@ foreach (var hub in new[] { (Id:8u, Zone:129u), (Id:2u, Zone:132u), (Id:9u, Zone
         Check(WorldVisitCatalog.Hub(hub.Id, here) == hub, "指定水晶优先");
 }
 Check(WorldVisitCatalog.Hub(0, 177) == (8u,129u), "非主城默认海都");
+var rooms = TravelCatalog.Rooms(game.Excel.GetSheet<Warp>(), game.Excel.GetSheet<Aetheryte>());
+Check(rooms.Select(r => r.Id).SequenceEqual(new uint[] { 177, 178, 179, 429, 629, 843, 990, 1205 }),
+    "国服八座旅馆均有零金币入口，目标为实际客房");
+var prices = rooms.ToDictionary(r => r.Crystal, r => 100u);
+prices[216] = 0;
+foreach (var room in rooms)
+{
+    Check(TravelCatalog.Choose(rooms, 0, room.City, prices) == room, "主城优先于异地低价");
+    Check(TravelCatalog.Choose(rooms, 0, room.Id, prices) == room, "已在客房");
+    Check(TravelCatalog.Choose(rooms, room.Id, 1186, prices) == room, "指定客房不改选");
+    Check(TravelCatalog.Matches(room.Crystal, room.Town, room.Name, room.Name), "名称检索");
+    Check(TravelCatalog.Matches(room.Crystal, room.Town, room.Name, room.Crystal.ToString()), "水晶编号检索");
+    Check(TravelCatalog.Exact(rooms.Select(r => (r.Id, r.Name)), room.Name) == room.Id, "旅馆名唯一匹配");
+}
+Check(TravelCatalog.Choose(rooms, 0, 128, prices).Id == 177 && TravelCatalog.Choose(rooms, 0, 131, prices).Id == 178 &&
+    TravelCatalog.Choose(rooms, 0, 133, prices).Id == 179, "三主城上下区均优先本城");
+Check(TravelCatalog.Choose(rooms, 0, 1186, prices).Id == 1205 &&
+    TravelCatalog.Choose(rooms, 1, 1186, prices).Id == 0 &&
+    TravelCatalog.Choose(rooms, 0, 1186, new Dictionary<uint, uint>()).Id == 0, "无效偏好和空报价不猜测");
+Check(TravelCatalog.Exact([(8, "同名"), (9, "同名")], "同名") == 0 &&
+    TravelCatalog.Exact([(8, "海都")], "海") == 0 && TravelCatalog.Exact([(8, "海都")], "8") == 8,
+    "搜索允许部分匹配，命令只接受唯一完整匹配");
+Check(!TravelCatalog.Arrived(128, 128, 128, false) && TravelCatalog.Arrived(128, 128, 128, true) &&
+    !TravelCatalog.Arrived(128, 177, 128, true) && TravelCatalog.Arrived(128, 177, 177, true),
+    "同图传送核实过场，跨图目的地不靠中途换区判断");
 Console.WriteLine($"PASS WorldVisitMenu · {checks} 项，国服候选 {catalog.Length} 个");

@@ -69,6 +69,16 @@ internal static class MaintenanceHelpTopics
         Scope: "普通模式下，连续 2 秒未发现 Daily 就正常接入。若已登记但未加载，最多等待 45 秒。启动较慢时可提前开启安装与更新模式。",
         Commands: ["/windowfix"]);
 
+    internal static readonly HelpTopic Repair = new(
+        "与修理 NPC 交互时自动修理装备",
+        "默认开启。与提供修理服务的 NPC 交互后，按游戏显示的报价自动支付金币。",
+        [
+            "在「道具与收纳 → 自动修理」关闭。若同一个 NPC 还提供其他服务，开启时会优先选择修理。",
+            "先修理穿戴中的装备，再按页检查兵装库。跳过耐久已满的装备，不修普通背包中的物品。",
+            "金币不足、报价变化或切换到其他界面时会停止。再次与修理 NPC 交互即可重新检查。",
+        ],
+        Scope: "只处理向 NPC 支付金币的修理。不会使用暗物质自行修理。");
+
     internal static readonly HelpTopic BestGearset = new(
         "切换套装后自动装备最强装备并更新套装",
         "套装切换成功后，按当前职业检查身上和兵装库里的装备。没有更好的装备时也会检查套装记录是否需要更新。",

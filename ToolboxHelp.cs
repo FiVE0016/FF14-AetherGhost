@@ -567,13 +567,15 @@ internal static partial class ToolboxHelp
 
     internal static readonly HelpTopic WorldVisit = new(
         QuickWorldVisit.Title,
-        "用主城大水晶临时访问其他服务器或回原服。请以游戏当前列出的可用服务器为准。",
+        "在同一页传送到大水晶、回旅馆、跨服、回原服或前往地图旗标。",
         [
-            "在左侧菜单或窄窗下拉菜单选择「一键跨服」，也可输入 /agworld 打开。已在三大主城时，自动模式优先使用本城大水晶，其他区域默认前往海都。同城短途优先 Navex、其次 vnavmesh，50 米起优先 MTR 比较免费交通。没有 MTR 时可按旗标费用设置直达已解锁的大水晶，可能产生普通传送费。",
+            "输入 /agtravel 打开旅行页。可搜索、收藏已解锁的大水晶，按当前报价传送。组队时不会发起邀请队友的传送。不许付款时会拦截收费传送。",
+            "回旅馆可自动选择或指定目的地。需要支持进入客房的 MappingTheRealm。前往旗标沿用已有的坐骑与费用设置。",
+            "输入 /agworld 打开跨服。已在三大主城时，自动模式优先使用本城大水晶，其他区域默认前往海都。同城短途优先 Navex、其次 vnavmesh，50 米起优先 MTR 比较免费交通。没有 MTR 时可按旗标费用设置直达已解锁的大水晶，可能产生普通传送费。",
             "点击「收藏」后，可在「快捷键与热键栏 → 热键栏」把专属跨服按钮拖至空位。回原服按当前角色的原始服务器判断。只会复用相同宏或经本页授权创建个人宏。",
             "机灵自动识别 Daily 四列选服窗口或原生服务器列表，只选择本次目标。若已直接排队就等待游戏反馈，不再点击。战斗、手动移动、取消键或新的手动技能会让机灵停止。游戏受理后可能仍会继续排队，取消排队请用原生界面。",
         ],
-        Commands: ["/windowfix world", "/agworld 太阳海岸", "/agworld home", "/agworld stop"]);
+        Commands: ["/agtravel", "/agtravel tp 水晶名", "/agtravel inn", "/agtravel flag", "/agtravel stop", "/windowfix travel", "/windowfix world", "/agworld 太阳海岸", "/agworld home", "/agworld stop"]);
 
     internal static readonly HelpTopic Navigation = new(
         "统一寻路管理",
@@ -751,7 +753,7 @@ internal static partial class ToolboxHelp
         [
             MaintenanceHelpTopics.MarketHover, MaintenanceHelpTopics.MarketSplitQuality,
             MaintenanceHelpTopics.Potions, MaintenanceHelpTopics.PotionDutyOnly, MaintenanceHelpTopics.PotionCombatOnly,
-            MaintenanceHelpTopics.BestGearset, MaintenanceHelpTopics.Dresser,
+            MaintenanceHelpTopics.BestGearset, MaintenanceHelpTopics.Repair, MaintenanceHelpTopics.Dresser,
             MaintenanceHelpTopics.Cabinet, MaintenanceHelpTopics.CabinetModified,
         ]),
         ("插件汉化", [MaintenanceHelpTopics.Translations, .. MaintenanceHelpTopics.TranslationOptions.Values]),

@@ -159,7 +159,8 @@ internal sealed partial class WindowManagerModule
 
     // Read existing favorites in place, even before the next preference save.
     private static bool IsFavorite(HashSet<string>? saved, HelpTopic topic) =>
-        saved != null && (saved.Contains(topic.Title) || topic == ToolboxHelp.WorldVisit && saved.Contains("快速跨服"));
+        saved != null && (saved.Contains(topic.Title) || topic == ToolboxHelp.WorldVisit &&
+            (saved.Contains("快速跨服") || saved.Contains("一键跨服")));
 
     private void DrawFavorite(HelpTopic topic)
     {
@@ -170,7 +171,11 @@ internal sealed partial class WindowManagerModule
         {
             preferences.Update(c =>
             {
-                if (topic == ToolboxHelp.WorldVisit) c.FavoriteTools.Remove("快速跨服");
+                if (topic == ToolboxHelp.WorldVisit)
+                {
+                    c.FavoriteTools.Remove("快速跨服");
+                    c.FavoriteTools.Remove("一键跨服");
+                }
                 if (exists) c.FavoriteTools.Remove(topic.Title);
                 else c.FavoriteTools.Add(topic.Title);
             });
@@ -262,7 +267,7 @@ internal sealed partial class WindowManagerModule
                 if (navigation?.WorldVisit is { } visit) visit.Draw();
                 else
                 {
-                    ImGui.TextWrapped("一键跨服未就绪，请查看卫月日志。");
+                    ImGui.TextWrapped("一键旅行未就绪，请查看卫月日志。");
                     ToolboxHelp.Inline(ToolboxHelp.WorldVisit);
                 }
                 break;
