@@ -1,0 +1,272 @@
+using System.Collections;
+using System.Numerics;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+
+// Packaged BMR data objects only. No plugin construction, native calls or Harmony patches.
+internal static class BossRebornAiTests
+{
+    private const BindingFlags Static = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+    private const BindingFlags Instance = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+
+    internal static void Run(Assembly boss, Assembly toolkit, Action<bool, string> check)
+    {
+        Type B(string name) => boss.GetType("BossMod." + name, true)!;
+        Type K(string name) => toolkit.GetType("LocalToolkit." + name, true)!;
+        object Blank(string name) => RuntimeHelpers.GetUninitializedObject(B(name));
+        static FieldInfo Field(object o, string name) => o.GetType().GetField(name, Instance)
+            ?? throw new MissingFieldException(o.GetType().FullName, name);
+        static void Set(object o, string name, object? value) => Field(o, name).SetValue(o, value);
+        static object? Read(object o, string name) => Field(o, name).GetValue(o);
+
+        var configRoot = B("Service").GetField("Config", Static)!.GetValue(null)!;
+        var nodes = (IDictionary)Read(configRoot, "_nodes")!;
+        foreach (var name in new[] { "AI.AIConfig", "BossModuleConfig", "Autorotation.PlannerConfig",
+            "ActionTweaksConfig", "PartyRolesConfig" })
+            if (!nodes.Contains(B(name))) nodes.Add(B(name), Blank(name));
+        var config = nodes[B("AI.AIConfig")]!;
+        var targetAdapter = K("BossTargetPriorityAdapter");
+        check(targetAdapter.GetMethod("Supports", Static)!.Invoke(null, [boss]) is true, "BMR hard target writer");
+        var adapter = K("BossRotationTargetAdapter");
+        var binding = K("BossRotationTargetAdapter+Bindings").GetMethod("Create", Static)!.Invoke(null, [boss])!;
+        var bt = binding.GetType();
+        object Value(string name) => bt.GetProperty(name, Instance)!.GetValue(binding)!;
+        check(Value("Reborn") is true && Value("ManualIndex") is 8 &&
+            bt.GetMethod("QueueAccessVerified", Instance)!.Invoke(binding, null) is true, "BMR live plan and queue");
+        var update = (MethodInfo)Value("Update");
+        check(update.DeclaringType == B("Autorotation.PlanManager") &&
+            adapter.GetMethod("CreateUpdateCall", Static)!.Invoke(null, [update.DeclaringType]) is Delegate,
+            "BMR update wrapper signature");
+        var matches = K("PluginCompatibility").GetMethod("MatchesMethods", Static)!;
+        MethodBase[] required = [B("FrameUpdate").GetMethod("RunPlan", Instance)!, update, (MethodInfo)Value("Push"),
+            (MethodInfo)Value("Execute"), (MethodInfo)Value("Find"), (MethodInfo)Value("Resolve"),
+            B("AI.AIManager").GetMethod("SwitchToFollow")!, B("ActionQueue").GetMethod("FindBest")!];
+        check(matches.Invoke(null, [boss, required]) is true, "BMR verified live frame and native queue");
+        check(Value("Invulnerability") != null, "BMR can reserve tank invulnerability");
+
+        var manager = Blank("Autorotation.PlanManager");
+        var modules = Blank("BossModuleManager");
+        var world = Blank("WorldState");
+        var party = Blank("PartyState");
+        var actors = Blank("ActorState");
+        Set(actors, "Actors", Activator.CreateInstance(Field(actors, "Actors").FieldType));
+        var members = Array.CreateInstance(B("Actor"), 64);
+        const ulong playerId = 0x10000001, enemyId = 0x40000001;
+        var player = Blank("Actor");
+        Set(player, "InstanceID", playerId);
+        Set(player, "InCombat", true);
+        Set(player, "TargetID", enemyId);
+        Set(player, "PendingKnockbacks", Activator.CreateInstance(Field(player, "PendingKnockbacks").FieldType));
+        members.SetValue(player, 0);
+        Set(party, "_actors", members);
+        Set(world, "Party", party);
+        Set(world, "Actors", actors);
+        Set(modules, "WorldState", world);
+        Set(manager, "<Bossmods>k__BackingField", modules);
+        var hints = Activator.CreateInstance(B("AIHints"))!;
+        Set(manager, "<Hints>k__BackingField", hints);
+        var resolver = Blank("Autorotation.TargetResolver");
+        Set(resolver, "<ws>P", world);
+        Set(resolver, "<hints>P", hints);
+        Set(resolver, "<playerSlot>P", (Func<int>)(() => 0));
+        Set(manager, "_targets", resolver);
+        var ai = Blank("AI.AIManager");
+        Set(ai, "_hints", hints);
+        var aiInstance = B("AI.AIManager").GetField("Instance", Static)!;
+        var originalAi = aiInstance.GetValue(null);
+        var sheathed = K("SheathedAutomationAdapters");
+        var obj = RuntimeHelpers.GetUninitializedObject(sheathed);
+        Set(obj, "rebornAi", sheathed.GetMethod("RebornFields", Static)!.Invoke(null, [boss]));
+        var aiControlsMovement = sheathed.GetMethod("RebornControlsMovement", Instance)!.CreateDelegate<Func<bool>>(obj);
+        var enemies = (IList)Read(hints, "PotentialTargets")!;
+        object AddEnemy(ulong id, float x)
+        {
+            var actor = Blank("Actor");
+            Set(actor, "InstanceID", id);
+            Set(actor, "IsTargetable", true);
+            Set(actor, "InCombat", true);
+            Set(actor, "PosRot", new Vector4(x, 0, 0, 0));
+            Set(actor, "HitboxRadius", 1f);
+            enemies.Add(Activator.CreateInstance(B("AIHints+Enemy"), [actor, 0, false]));
+            return actor;
+        }
+        var enemy = AddEnemy(enemyId, 0);
+        ((IDictionary)Read(actors, "Actors")!).Add(enemyId, enemy);
+        var activeRotation = adapter.GetField("activeAdapter", Static)!;
+        var previousRotation = activeRotation.GetValue(null);
+        var rotation = RuntimeHelpers.GetUninitializedObject(adapter);
+        Set(rotation, "active", (Func<bool>)(() => true));
+        Set(rotation, "lockedId", (Func<ulong>)(() => enemyId));
+        Set(rotation, "bound", binding);
+        var originalSource = Read(hints, "_forcedTargetSource");
+        object?[] scope = [manager, null];
+        try
+        {
+            activeRotation.SetValue(null, rotation);
+            check(adapter.GetMethod("BeginRotation", Static)!.Invoke(null, scope) is true && scope[1] != null &&
+                ReferenceEquals(Read(hints, "_forcedTarget"), enemy), "BMR manual priority inside plan tick");
+        }
+        finally
+        {
+            adapter.GetMethod("EndRotation", Static)!.Invoke(null, [scope[1]]);
+            activeRotation.SetValue(null, previousRotation);
+        }
+        check(Read(hints, "_forcedTarget") == null && Equals(Read(hints, "_forcedTargetSource"), originalSource),
+            "BMR target and source survive the temporary plan override");
+        var budget = K("MovementCast.RebornCastBudget").GetMethod("Evaluate", Static)!
+            .CreateDelegate<Func<float, bool, bool, float>>();
+        check(budget(0, false, false) == float.MaxValue && budget(0, false, true) == 0 &&
+            budget(float.MaxValue, true, false) == 0 && budget(.75f, false, false) == .75f,
+            "BMR movement and mechanic cast budgets distinguish instant-only mode");
+        var goalType = K("BossPositionalGoal");
+        var goal = Activator.CreateInstance(goalType, Instance, null, [binding], null)!;
+        var goals = (IList)Read(hints, "GoalZones")!;
+        var submitted = (string)goalType.GetField("Submitted", Static)!.GetRawConstantValue()!;
+        bool Apply(bool solo = false) => Equals(goalType.GetMethod("Apply", Instance)!.Invoke(goal, [manager,
+            playerId, enemyId, Enum.Parse(K("MeleeSide"), "Rear"), .5f, false, solo]), submitted);
+        bool Area(int kind) => Equals(goalType.GetMethod("ApplyArea", Instance)!.Invoke(goal, [manager, playerId,
+            enemyId, false, 2, 3f, kind, 5f, kind == 3 ? 45f : 1f, (Func<ulong, bool>)(_ => true)]), submitted);
+        bool Keep(float radius = 2.6f) => Equals(goalType.GetMethod("ApplyRange", Instance)!.Invoke(goal,
+            [manager, playerId, enemyId, false, radius]), submitted);
+        float Score(float x, float z) => (float)((Delegate)goals[0]!).DynamicInvoke(Activator.CreateInstance(B("WPos"), [x, z]))!;
+        try
+        {
+            aiInstance.SetValue(null, ai);
+            check(!aiControlsMovement(), "BMR idle allows combat approach");
+            check(!Apply() && !Keep(), "BMR inactive AI does not accept goals");
+            Set(ai, "Beh", Blank("AI.AIBehaviour"));
+            check(aiControlsMovement(), "BMR following prevents competing combat approach");
+            Set(config, "ForbidMovement", true);
+            check(!Apply(), "BMR respects movement pause");
+            Set(config, "ForbidMovement", false);
+            Set(hints, "_forcedMovement", Vector3.UnitX);
+            check(!Apply() && !Keep(), "BMR respects forced movement");
+            Set(hints, "_forcedMovement", null);
+            Set(config, "FollowTarget", false);
+            var forbidden = (IList)Read(hints, "ForbiddenZones")!;
+            void Circle(float x, float radius)
+            {
+                var center = Activator.CreateInstance(B("WPos"), [x, 0f])!;
+                var circle = Activator.CreateInstance(B("SDCircle"), [center, radius])!;
+                forbidden.Add(Activator.CreateInstance(forbidden.GetType().GetGenericArguments()[0],
+                    [circle, DateTime.MaxValue, 0UL]));
+            }
+            Circle(0, 4);
+            check(!Keep() && !Apply() && goals.Count == 0 && forbidden.Count == 1,
+                "BMR danger underneath suppresses both range and positionals even before detonation");
+            forbidden.Clear();
+            Circle(4.6f, 4);
+            check(!Keep() && !Apply() && goals.Count == 0, "BMR standing at unsafe grid edge yields");
+            forbidden.Clear();
+            Circle(15, 4);
+            check(Keep(5.5f) && Score(6.49f, 0) > 0 && Score(6.51f, 0) == 0,
+                "BMR distant danger preserves dynamic six-metre reach with target hitbox");
+            forbidden.Clear();
+            goals.Clear();
+            check(Keep() && goals.Count == 1 && Score(3.59f, 0) > 0 && Score(3.61f, 0) == 0 && !Keep(),
+                "BMR melee range and a single target hitbox, never double score");
+            goals.Clear();
+            check(Keep(24.5f) && Score(25.49f, 0) > 0 && Score(25.51f, 0) == 0, "BMR ranged buffer");
+            goals.Clear();
+            Set(config, "FollowTarget", true);
+            check(!Keep(), "BMR active native follow yields");
+            Set(config, "FollowTarget", false);
+            Set(ai, "MasterSlot", 2);
+            check(!Keep(), "BMR does not interrupt explicit party following");
+            Set(ai, "MasterSlot", 0);
+            Set(player, "TargetID", playerId + 1);
+            check(!Keep(), "BMR does not chase a previous target");
+            Set(player, "TargetID", enemyId);
+            Set(enemy, "IsAlly", true);
+            check(!Keep(), "BMR ally is never a range goal");
+            Set(enemy, "IsAlly", false);
+            Set(enemy, "InCombat", false);
+            check(!Keep(), "BMR unengaged enemy is never a range goal");
+            Set(enemy, "InCombat", true);
+            check(Apply() && goals.Count == 1 && Score(0, -3) > Score(3, 0) && !Apply(), "BMR native rear score and goal ownership");
+            goals.Clear();
+            var preset = Activator.CreateInstance(B("Autorotation.Preset"), ["Movement Only"])!;
+            var tracks = (IList)Read(preset, "Modules")!;
+            foreach (var track in new[] { "StayCloseToTarget", "GoToPositional" })
+                tracks.Add(Activator.CreateInstance(B("Autorotation.Preset+ModuleSettings"),
+                    [B("Autorotation.MiscAI." + track), null, null])!);
+            Set(ai, "<Preset>k__BackingField", preset);
+            check(Apply(), "BMR shipped Movement Only placeholders are compatible");
+            goals.Clear();
+            foreach (var item in tracks)
+            foreach (var field in new[] { "SerializedSettings", "TransientSettings" })
+            {
+                var choices = (IList)Read(item!, field)!;
+                choices.Add(Blank("Autorotation.Preset+ModuleSetting"));
+                check(!Apply() && goals.Count == 0, "BMR yields to a configured " + field + " track");
+                choices.Clear();
+            }
+            Set(ai, "<Preset>k__BackingField", null);
+            Set(player, "TargetID", 0UL);
+            check(Equals(goalType.GetMethod("SoloCandidate", Instance)!.Invoke(goal, [manager]), enemyId) && Apply(true) &&
+                Equals(Read(player, "TargetID"), 0UL), "BMR virtual solo target avoids changing selection");
+            goals.Clear();
+            Set(player, "TargetID", playerId + 1);
+            check(ReferenceEquals(adapter.GetMethod("AutomaticTarget", Static)!.Invoke(null, [binding, manager, null, true]), enemy) &&
+                Equals(Read(player, "TargetID"), playerId + 1), "BMR party support preserves selection");
+            Set(player, "TargetID", enemyId);
+            Set(config, "MovementMode", Enum.Parse(B("AI.AIMovementMode"), "PositionalOnly"));
+            check(Apply() && goals.Count == 0 && Read(hints, "RecommendedPositional") is ITuple tuple &&
+                ReferenceEquals(tuple[0], enemy) && tuple[1]?.ToString() == "Rear", "BMR PositionalOnly uses the native recommendation");
+            Set(hints, "RecommendedPositional", null);
+            AddEnemy(enemyId + 1, 1);
+            check(!Area(2) && !Keep(), "BMR positional-only mode excludes range and AoE movement");
+            Set(config, "MovementMode", Enum.Parse(B("AI.AIMovementMode"), "Full"));
+            Circle(0, 2);
+            check(!Area(2) && !Keep() && !Apply() && goals.Count == 0, "BMR avoid hazards before AoE");
+            forbidden.Clear();
+            check(Equals(goalType.GetMethod("ApplyArea", Instance)!.Invoke(goal, [manager, playerId,
+                enemyId, false, 2, 0f, 2, 5f, 0f, (Func<ulong, bool>)(_ => true)]), submitted) &&
+                Score(0, -2) >= 3 && Score(12, 0) == 0 && goals.Count == 1,
+                "BMR unknown next skill never invents a single-target distance");
+            goals.Clear();
+            foreach (var kind in new[] { 2, 3, 4 })
+            {
+                check(Area(kind) && !Keep() && goals.Count == 1 && Score(0, -2) >= 3 && Score(15, 15) == 0,
+                    "BMR native AoE score " + kind);
+                goals.Clear();
+            }
+            Set(enemies[1]!, "_priority", -4);
+            check(!Area(2) && goals.Count == 0, "BMR forbidden enemy guard");
+        }
+        finally
+        {
+            aiInstance.SetValue(null, originalAi);
+            Set(config, "ForbidMovement", false);
+            Set(config, "MovementMode", Enum.Parse(B("AI.AIMovementMode"), "Full"));
+        }
+
+        var list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(K("TargetHarmonyPatch")))!;
+        sheathed.GetMethod("Bind", Instance)!.Invoke(obj, ["BossModReborn", boss, list]);
+        BossCountdownTests.CheckHooks(boss, list, check);
+        var active = sheathed.GetField("current", Static)!;
+        var saved = active.GetValue(null);
+        try
+        {
+            Set(obj, "isPaused", (Func<bool>)(() => true));
+            active.SetValue(null, obj);
+            var queue = Activator.CreateInstance(B("ActionQueue"))!;
+            var entries = (IList)Read(queue, "Entries")!;
+            var spell = Activator.CreateInstance(B("ActionID"), [0x1000001u]);
+            object?[] spellArgs = [spell, null];
+            check(bt.GetMethod("TrySpellId", Instance)!.Invoke(binding, spellArgs) is true && Equals(spellArgs[1], 1u),
+                "BMR spell decoding uses the upper byte of ActionID.Raw");
+            foreach (var manual in new[] { false, true })
+                ((MethodInfo)Value("Push")).Invoke(queue, [spell, enemy, 2000f, 60f, 0f, 0f, Vector3.Zero, null, manual, false]);
+            sheathed.GetMethod("PauseBossQueue", Static)!.Invoke(null, [queue]);
+            check(entries.Count == 1 && Read(entries[0]!, "Manual") is true, "BMR sheathed preserves manual actions");
+            // MovementOverride's static initializer requires a live sig scanner, so check its layout only.
+            var movement = B("MovementOverride");
+            check(B("HintExecutor").GetField("_movementOverride", Instance)?.FieldType == movement &&
+                movement.GetField("DesiredDirection")?.FieldType == typeof(Vector3?) &&
+                Nullable.GetUnderlyingType(movement.GetField("DesiredSpinDirection")!.FieldType) == B("Angle") &&
+                movement.GetField("MisdirectionThreshold")?.FieldType == B("Angle"), "BMR sheathed movement fields");
+        }
+        finally { active.SetValue(null, saved); }
+    }
+}

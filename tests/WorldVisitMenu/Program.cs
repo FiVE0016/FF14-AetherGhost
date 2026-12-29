@@ -1,0 +1,123 @@
+using LocalToolkit;
+using System.Numerics;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+using Lumina;
+using Lumina.Excel;
+using Lumina.Excel.Sheets;
+
+var sq = args.FirstOrDefault() ?? Environment.GetEnvironmentVariable("FFXIV_SQPACK")!;
+using var game = new GameData(sq, new LuminaOptions { DefaultExcelLanguage = Lumina.Data.Language.ChineseSimplified });
+var menu = game.Excel.GetSheet<RawRow>(name: "transport/Aetheryte").GetRow(3).ReadStringColumn(1).ToString();
+var ordinary = game.Excel.GetSheet<Addon>().GetRow(12519).Text.ToString();
+var alternate = game.Excel.GetSheet<Addon>().GetRow(12624).Text.ToString();
+var checks = 0;
+void Check(bool ok, string test)
+{
+    if (!ok) throw new InvalidOperationException(test);
+    checks++;
+}
+foreach (var targetName in new[] { "太阳海岸", "水晶塔" })
+{
+    Check(WorldVisitMenu.CanChooseDaily(targetName, targetName, 1, 1, true, false, false), "Daily 目标唯一可用");
+    foreach (var match in new[] { 0, 2 })
+    {
+        Check(!WorldVisitMenu.CanChooseDaily(targetName, targetName, match, 1, true, false, false), "Daily 同名或缺项");
+        Check(!WorldVisitMenu.CanChooseDaily(targetName, targetName, 1, match, true, false, false), "Daily 事件缺失或重复");
+    }
+    Check(!WorldVisitMenu.CanChooseDaily(targetName, targetName, 1, 1, false, false, false) &&
+          !WorldVisitMenu.CanChooseDaily(targetName, targetName, 1, 1, true, true, false) &&
+          !WorldVisitMenu.CanChooseDaily(targetName, targetName, 1, 1, true, false, true) &&
+          !WorldVisitMenu.CanChooseDaily(targetName, targetName + "1", 1, 1, true, false, false), "禁用、当前服、重复或部分匹配");
+}
+var homeLabel = Dalamud.Game.Text.SeStringHandling.SeString.Parse(
+    System.Text.Encoding.UTF8.GetBytes("水晶塔\u0002\u0012\u0002Y\u0003")).TextValue;
+Check(homeLabel == "水晶塔", "实测原服按钮的图标不进入匹配文本");
+Check(!WorldVisitMenu.WindowConflict(31,31), "原大水晶菜单保留在列表下方");
+Check(!WorldVisitMenu.WindowConflict(31,0), "上级菜单已关闭");
+Check(WorldVisitMenu.WindowConflict(31,32), "上级菜单被另一弹窗替换");
+Check(WorldVisitMenu.RowLimit(0,31,32,31) == 29, "国服无分组时从两个固定项后读取");
+Check(WorldVisitMenu.RowLimit(1,32,33,31) == 29, "国服单分组");
+Check(WorldVisitMenu.RowLimit(4,35,36,31) == 29, "多分组");
+Check(WorldVisitMenu.RowLimit(4,35,36,128) == 29, "大于实际容量时截断");
+Check(WorldVisitMenu.RowLimit(1,32,32,31) == 28, "数值数组最少保留一项偏移");
+Check(WorldVisitMenu.RowLimit(0,31,32,0) == 29, "无行数时按容量读取连续世界名");
+Check(WorldVisitMenu.RowLimit(0,31,32,-1) == 0, "负行数");
+Check(WorldVisitMenu.RowLimit(2,3,6,3) == 0 && WorldVisitMenu.RowLimit(2,8,4,4) == 0, "容量不足");
+Check(WorldVisitMenu.RowLimit(-1,10,11,9) == 0 && WorldVisitMenu.RowLimit(17,50,51,49) == 0, "无效分组");
+Check(WorldVisitMenu.RowLimit(2,1000,1000,int.MaxValue) == 128, "过大行数保留读取上限");
+Check(game.Excel.GetSheet<Lumina.Excel.Sheets.Action>().GetRow(5).Name.ToString() == "传送", "跨服行程传送候选的国服技能编号");
+Check(menu.Trim() == "跨界传送（前往其他服务器游玩）", "国服大水晶入口");
+Check(ordinary.Contains("“”") && alternate.Contains("“”") && alternate != ordinary, "确认提示模板");
+Check((int)StringArrayType.WorldTranslate == 118 && (int)NumberArrayType.WorldTranslate == 140, "世界菜单数组");
+foreach (var a in game.Excel.GetSheet<Aetheryte>().Where(x => x.RowId is 2 or 8 or 9))
+    Check(a.IsAetheryte && a.Territory.RowId == WorldVisitMenu.Territory(a.RowId), "主城大水晶");
+Check(WorldVisitMenu.Territory(0) == 0 && WorldVisitMenu.Territory(10) == 0, "拒绝其他水晶");
+Check(WorldVisitMenu.Near(new(10, 0, 0), 2), "水晶边缘");
+Check(!WorldVisitMenu.Near(new(10, 0, 2), 2), "拒绝超距");
+Check(!WorldVisitMenu.Near(new(float.NaN), 2) && !WorldVisitMenu.Near(default, float.PositiveInfinity), "拒绝非法坐标");
+Check(WorldVisitMenu.Unique("跨界传送", ["跨界传送（前往其他服务器游玩）"]) == -1, "不做前缀选择");
+Check(WorldVisitMenu.Unique(menu, ["其他", menu, "取消"]) == 1, "选择国服完整菜单");
+Check(WorldVisitMenu.Unique(menu, [menu, menu]) == -2, "重复菜单拦截");
+Check(WorldVisitMenu.Unique("", [""]) < 0, "空菜单拦截");
+for (int i = 0; i < 16; i++) Check(WorldVisitMenu.Enabled(i) == (i is 1 or 3 or 9 or 11), "禁用项判断");
+var worlds = game.Excel.GetSheet<World>();
+foreach (var pair in new[] { (Id: 1192u, Name: "水晶塔"), (Id: 1180u, Name: "太阳海岸") })
+{
+    Check(worlds.GetRow(pair.Id).Name.ToString() == pair.Name, "目标世界名");
+    var same = worlds.Where(w => w.Name.ToString() == pair.Name).ToArray();
+    Check(same.Count(w => w.DataCenter.RowId != 0) == 1 && same.Single(w => w.DataCenter.RowId != 0).RowId == pair.Id, "排除历史同名服");
+    Check(WorldVisitMenu.Unique(pair.Name, [pair.Name, " " + pair.Name]) < 0, "同名服不能猜");
+    Check(WorldVisitMenu.Unique(pair.Name, [pair.Name + "1", pair.Name, "其他"]) == 1, "精确匹配");
+    string Format(string message) => message.Replace("“”", $"“{pair.Name}”");
+    var expected = Format(ordinary);
+    var party = Format(alternate);
+    bool Allows(uint id, string prompt) => WorldVisitMenu.Match(pair.Id, id, pair.Name, prompt, expected, party);
+    Check(Allows(pair.Id, expected), "唯一目标标准提示");
+    Check(Allows(pair.Id, party.Replace("\n", "\r\n")), "分组提示与换行");
+    Check(!Allows(pair.Id, $"传送到{pair.Name}？"), "不得确认无关传送");
+    Check(!Allows(pair.Id, expected + "1"), "拒绝范围外附加文本");
+    Check(!Allows(pair.Id, expected.Replace(pair.Name, "其他")), "拒绝其他提示");
+    foreach (var row in same.Where(row => row.RowId != pair.Id)) Check(!Allows(row.RowId, expected), "历史同名编号不匹配");
+    Check(!Allows(0, party), "无目标编号不确认");
+}
+var catalog = WorldVisitCatalog.Build(worlds);
+Check(catalog.Length > 2, "国服候选列表");
+Check(catalog.DistinctBy(w => w.Name).Count() == catalog.Length && catalog.DistinctBy(w => w.Id).Count() == catalog.Length,
+    "候选名称与编号唯一");
+Check(catalog.Zip(catalog.Skip(1), (a,b) => PinyinOrder.Compare(a.Name, b.Name) < 0).All(v => v), "拼音排序");
+Check(catalog.All(w => worlds.GetRow(w.Id).DataCenter.Value.Region.RowId == 5), "排除非国服记录");
+foreach (var candidate in catalog)
+{
+    Check(WorldVisitCatalog.Resolve(catalog, " " + candidate.Name + " ", 1192) == candidate, "完整服名查找");
+    var command = WorldVisitCatalog.Command(candidate.Id);
+    Check(command == "/agworld " + candidate.Id, "快捷指令仅含数字编号");
+    Check(WorldVisitCatalog.Resolve(catalog, command.Split(' ')[1], 1192) == candidate, "命令反查目标世界");
+}
+foreach (var pair in new[] { (Id: 1192u, Old: 1074u, Name: "水晶塔"), (Id: 1180u, Old: 1048u, Name: "太阳海岸") })
+{
+    var target = new VisitWorld(pair.Id, pair.Name);
+    Check(WorldVisitCatalog.Resolve(catalog, pair.Name, 0) == target, "国服同名服定位");
+    Check(worlds.GetRow(pair.Old).Name.ToString() == pair.Name && catalog.All(w => w.Id != pair.Old), "排除空大区的同名记录");
+    Check(WorldVisitCatalog.Resolve(catalog, pair.Old.ToString(), pair.Id) == default, "按编号也拒绝旧服");
+    foreach (var token in new[] { "home", " HOME ", "HoMe", "回原服", " 回原服 " })
+    {
+        Check(WorldVisitCatalog.Resolve(catalog, token, pair.Id) == target, "返回当前角色原服");
+        Check(WorldVisitCatalog.Resolve(catalog, token, pair.Old) == default, "旧服不能作为原服");
+        Check(WorldVisitCatalog.Resolve(catalog, token, 0) == default, "原服未就绪");
+    }
+    Check(WorldVisitCatalog.Resolve([target, new VisitWorld(pair.Old, pair.Name)], pair.Name, 0) == default, "同名歧义");
+    Check(WorldVisitCatalog.Resolve([target, new VisitWorld(pair.Id, "重复编号")], pair.Id.ToString(), 0) == default, "编号歧义");
+    Check(WorldVisitCatalog.Resolve([target, target], "home", pair.Id) == default, "返回原服遇重复");
+    Check(!WorldVisitCatalog.Build([worlds.GetRow(pair.Id), worlds.GetRow(pair.Id)]).Any(), "重复有效名称不纳入列表");
+}
+foreach (var bad in new[] { "", "   ", "太阳", "水晶", "太阳海岸1", "太阳海岸 stop", "home1", "0", "65535", "4294967296", "-1", "1180.0", "/agworld 1192", "水晶塔\n/agworld 1180" })
+    Check(WorldVisitCatalog.Resolve(catalog, bad, 1192) == default, "拒绝非完整命令参数");
+foreach (var hub in new[] { (Id:8u, Zone:129u), (Id:2u, Zone:132u), (Id:9u, Zone:130u) })
+{
+    Check(WorldVisitCatalog.Hub(0, hub.Zone) == hub, "优先当前主城");
+    Check(WorldVisitCatalog.Hub(777, hub.Zone) == hub, "无效偏好回退当前主城");
+    foreach (var here in new uint[] { 0, 129, 132, 130, 177 })
+        Check(WorldVisitCatalog.Hub(hub.Id, here) == hub, "指定水晶优先");
+}
+Check(WorldVisitCatalog.Hub(0, 177) == (8u,129u), "非主城默认海都");
+Console.WriteLine($"PASS WorldVisitMenu · {checks} 项，国服候选 {catalog.Length} 个");

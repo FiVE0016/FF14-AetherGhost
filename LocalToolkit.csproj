@@ -1,0 +1,27 @@
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>LocalToolkit</AssemblyName>
+    <RootNamespace>LocalToolkit</RootNamespace>
+    <Version>1.0.10.157</Version>
+    <AssemblyVersion>1.0.10.157</AssemblyVersion>
+    <FileVersion>1.0.10.157</FileVersion>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="LICENSE" LogicalName="LocalToolkit.License" WithCulture="false" />
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+    <Compile Remove="tests/**/*.cs;Dredgen/**/*.cs;Wayfinder/**/*.cs" />
+    <None Remove="Dredgen/**/*;Wayfinder/**/*" />
+    <EmbeddedResource Include="BossModChinese/*.json" LogicalName="BossModChinese.%(Filename).json" WithCulture="false" />
+    <EmbeddedResource Include="PluginLocalization/*.json" LogicalName="PluginLocalization.%(Filename).json" WithCulture="false" />
+    <EmbeddedResource Include="Art/*.png;Art/Lucide.LICENSE" LogicalName="LocalToolkit.Art.%(Filename)%(Extension)" WithCulture="false" />
+    <None Include="images/icon.png" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="LocalToolkit.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
