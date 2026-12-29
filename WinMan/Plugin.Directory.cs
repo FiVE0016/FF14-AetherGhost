@@ -73,7 +73,7 @@ internal sealed partial class WindowManagerModule
                 if (ToolboxUi.Jump != null) ImGui.SetScrollY(0);
                 if (wide)
                 {
-                    ImGui.TextColored(ToolboxUi.Accent, current.Title);
+                    SectionLine(current.Title, true);
                     ImGui.Spacing();
                 }
                 if (DrawRelated(current.Title)) return;
@@ -108,7 +108,7 @@ internal sealed partial class WindowManagerModule
                     if (Hit("##feature" + title, size)) picked = i;
                     if (active && ToolboxUi.Jump != null) ImGui.SetScrollHereY(.45f);
                     var hovered = ImGui.IsItemHovered() || ImGui.IsItemFocused();
-                    if (active || hovered) Surface(p, size, active ? 0xBA553511 : Light, active ? Edge : Line);
+                    if (active || hovered) draw.AddRectFilled(p, p + size, ToolboxUi.Backdrop(active ? 0xA5533511 : Light), .23f * f);
                     else draw.AddLine(p + new Vector2(.5f * f, height), p + size - new Vector2(.55f * f, 0), Line);
                     var hint = Guide.Entries.GetValueOrDefault(title)?.Hint;
                     var twoLines = height >= 2.7f * f && !string.IsNullOrEmpty(hint);
@@ -117,9 +117,11 @@ internal sealed partial class WindowManagerModule
                     if (active) draw.AddRectFilled(p + new Vector2(0, height * .23f),
                         p + new Vector2(.17f * f, height * .77f), Ice, 2);
                     Label(new(x, p.Y + height * (twoLines ? .33f : .5f)), title,
-                        active ? Ice : hovered ? White : Text, w, .96f);
-                    if (twoLines) Label(new(x, p.Y + height * .72f), hint!, Muted, w, .78f);
-                    if (hovered && !twoLines && hint != null) ImGui.SetTooltip(hint);
+                        active ? Ice : hovered ? White : Text, w);
+                    if (twoLines) Label(new(x, p.Y + height * .72f), hint!, Muted, w);
+                    if (hovered && (ImGui.CalcTextSize(title).X > w || !twoLines ||
+                        hint != null && ImGui.CalcTextSize(hint).X > w))
+                        ImGui.SetTooltip(string.IsNullOrEmpty(hint) ? title : title + "\n" + hint);
                 }
             }
         }

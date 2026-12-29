@@ -256,12 +256,12 @@ internal sealed partial class WindowManagerModule
                 {
                     draw.AddCircle(c, 1.15f * f, Edge);
                     var initials = Initials(row.Name);
-                    Label(c - new Vector2(ImGui.CalcTextSize(initials).X * .415f, 0), initials, Ice, 2.05f * f, .83f);
+                    Label(c - new Vector2(ImGui.CalcTextSize(initials).X * .5f, 0), initials, Ice, 2.05f * f);
                 }
                 float x = p.X + 3.68f * f;
-                Label(new(x, p.Y + 1.15f * f), row.Name, active ? White : Text, w - 5.2f * f, .99f);
+                Label(new(x, p.Y + 1.15f * f), row.Name, active ? White : Text, w - 5.2f * f);
                 var detail = row.Issue != null ? "需检查" : row.Local != null && row.Offer != null ? "有更新" : row.State;
-                Label(new(x, p.Y + 2.52f * f), $"{detail}   {row.Version}", row.Issue != null ? Gold : Muted, w - 4.1f * f, .82f);
+                Label(new(x, p.Y + 2.52f * f), $"{detail}   {row.Version}", row.Issue != null ? Gold : Muted, w - 4.1f * f);
                 var dot = row.Issue != null ? Gold : row.Offer != null ? Ice : row.Plugin?.IsLoaded == true ? Green : Inactive;
                 draw.AddCircleFilled(p + new Vector2(w - f * .86f, f * 1.18f), f * .18f, dot);
                 if (preferences?.Current.FavoritePlugins?.Contains(row.Id) == true)

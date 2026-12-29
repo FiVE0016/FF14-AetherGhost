@@ -124,12 +124,11 @@ internal sealed partial class WindowManagerModule
         d.AddLine(l, r, Line, 2);
         d.AddLine(l, Vector2.Lerp(l, r, progress), Ice, 2);
         d.AddCircleFilled(Vector2.Lerp(l, r, progress), 4 * scale, White);
-        var s = Math.Clamp(20 * scale / Em, .72f, 1);
         var caption = "点击跳过";
-        Label(p + new Vector2(800 * scale - ImGui.CalcTextSize(caption).X * s * .5f, 754 * scale),
-            caption, Text, size.X * .4f, s);
-        Label(p + new Vector2(58, 846) * scale, "守护者   " + avatar.Name, White, size.X * .65f, s);
-        Label(p + new Vector2(1290, 846) * scale, "v" + DisplayVersion, Muted, size.X * .19f, s);
+        Label(p + new Vector2(800 * scale - ImGui.CalcTextSize(caption).X * .5f, 754 * scale),
+            caption, Text, size.X * .4f);
+        Label(p + new Vector2(58, 846) * scale, "守护者   " + avatar.Name, White, size.X * .65f);
+        Label(p + new Vector2(1290, 846) * scale, "v" + DisplayVersion, Muted, size.X * .19f);
         return true;
     }
 
@@ -156,8 +155,10 @@ internal sealed partial class WindowManagerModule
         }
         else ImGui.TextColored(ToolboxUi.Accent, "AETHER GHOST");
         ImGui.Separator();
-        var reserved = f * 4.2f + ImGui.GetFrameHeight() + (Menu.Length + 3) * ImGui.GetStyle().ItemSpacing.Y;
-        var slot = Math.Clamp((ImGui.GetContentRegionAvail().Y - reserved) / Menu.Length, f * 1.38f, f * 2.35f);
+        SectionLine("功能导航", false);
+        var reserved = f * 4.4f + ImGui.GetFrameHeight() + (Menu.Length + 4) * ImGui.GetStyle().ItemSpacing.Y;
+        var slot = Math.Clamp((ImGui.GetContentRegionAvail().Y - reserved) / Menu.Length, f * 1.52f, f * 3.05f);
+        var number = 0;
         foreach (var (item, icon) in Menu)
         {
             var active = string.IsNullOrWhiteSpace(search) && (favorites ? !item.HasValue : item == page);
@@ -168,18 +169,22 @@ internal sealed partial class WindowManagerModule
             MenuHint(item);
             var cy = p.Y + slot * .5f;
             if (active || ImGui.IsItemHovered() || ImGui.IsItemFocused())
-                Surface(p, size, active ? 0xA74A2D0D : Light, active ? 0xB46E4B25 : Line);
+                draw.AddRectFilled(p, p + size, ToolboxUi.Backdrop(active ? 0xBD623F10 : Light), .25f * f);
             if (active)
             {
                 draw.AddRectFilled(new(p.X, cy - slot * .31f), new(p.X + f * .17f, cy + slot * .31f), Ice, 2);
-                draw.AddCircleFilled(new(p.X + width - f * .72f, cy), f * .14f, Ice);
+
             }
             if (item == ToolPage.Input)
                 InputSettingsPage.DrawIcon(new(p.X + f, cy), f * 1.13f, active ? Ice : Text);
             else if (item == ToolPage.WorldVisit)
                 DrawWorldIcon(new(p.X + f, cy), f, active ? Ice : Text);
             else art?.Symbol(icon, new(p.X + f, cy), f * 1.13f, active ? Ice : Text);
-            Label(new(p.X + f * 2.12f, cy), title, active ? Ice : Text, width - f * 2.65f, .96f);
+            var index = (++number).ToString("00");
+            var x = width - .6f * f - ImGui.CalcTextSize(index).X;
+            var show = x > ImGui.CalcTextSize(title).X + f * 2.9f;
+            Label(new(p.X + f * 2.12f, cy), title, active ? White : Text, (show ? x : width) - f * 2.54f);
+            if (show) Label(new(p.X + x, cy), index, active ? Ice : Muted, width - x);
         }
         ImGui.Separator();
         DrawHideAll();
@@ -194,7 +199,7 @@ internal sealed partial class WindowManagerModule
         draw.AddQuadFilled(center - new Vector2(0, .57f * f), center + new Vector2(f * .34f, 0),
             center + new Vector2(0, .65f * f), center - new Vector2(f * .34f, 0), Ice);
         var name = Player.Name;
-        Label(here + new Vector2(2.56f, .84f) * f, "守护者", Muted, width - f * 2.66f, .76f);
+        Label(here + new Vector2(2.56f, .84f) * f, "守护者", Muted, width - f * 2.66f);
         Label(here + new Vector2(2.56f, 2.1f) * f, name, White, width - f * 2.66f);
         if (ImGui.IsItemHovered()) ImGui.SetTooltip(name);
     }
@@ -243,7 +248,7 @@ internal sealed partial class WindowManagerModule
                 var start = ImGui.GetCursorScreenPos();
                 var line = ImGui.GetFrameHeight();
                 ImGui.Dummy(new Vector2(row, line));
-                Label(start + new Vector2(0, line * .5f), name, Text, row, .92f);
+                Label(start + new Vector2(0, line * .5f), name, Text, row);
                 if (ImGui.IsItemHovered()) ImGui.SetTooltip(name);
             }
         }
@@ -255,9 +260,28 @@ internal sealed partial class WindowManagerModule
         var back = favorites || search.Length > 0 || trail is { Count: > 0 };
         if (rail && w > Em * 34)
         {
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextColored(ToolboxUi.Accent, string.IsNullOrWhiteSpace(search) ? MenuTitle(favorites ? null : page) : "搜索结果");
-            ImGui.SameLine(Math.Max(Em * 9, w - Em * 29));
+            var state = Player;
+            var f = Em;
+            var p = ImGui.GetCursorScreenPos();
+            var h = ImGui.GetFrameHeight();
+            var span = MathF.Max(f * 9, w - f * 29);
+            ImGui.Dummy(new Vector2(span - ImGui.GetStyle().ItemSpacing.X, h));
+            var mid = p.Y + h * .5f;
+            if (state.LoggedIn)
+            {
+                art?.Job(state.JobId, state.JobIcon, new(p.X + .72f * f, mid), 1.4f * f);
+                Label(new(p.X + 1.85f * f, mid), state.Job, White, span - 2.25f * f);
+                var dx = f * 2.74f + ImGui.CalcTextSize(state.Job).X;
+                if (span > dx + f * 5)
+                {
+                    var d = ImGui.GetWindowDrawList();
+                    d.AddLine(new(p.X + dx, mid - .48f * f), new(p.X + dx, mid + .48f * f), Edge);
+                    d.AddCircleFilled(new(p.X + dx + .93f * f, mid), .16f * f, state.InCombat ? Gold : Ice);
+                    Label(new(p.X + dx + 1.48f * f, mid), state.InCombat ? "战斗中" : "非战斗", Text, span - dx - f * 1.6f);
+                }
+            }
+            else Label(new(p.X, mid), "AETHER GHOST", Ice, span);
+            ImGui.SameLine();
         }
         var avail = ImGui.GetContentRegionAvail().X;
         ImGui.SetNextItemWidth(Math.Max(Em * 5, avail - Em * (back ? 7.4f : 4)));

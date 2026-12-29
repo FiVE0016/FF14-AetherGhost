@@ -140,8 +140,48 @@ Check(rooms.Select(r => r.Id).SequenceEqual(new uint[] { 177, 178, 179, 429, 629
     "国服八座旅馆均有零金币入口，目标为实际客房");
 var prices = rooms.ToDictionary(r => r.Crystal, r => 100u);
 prices[216] = 0;
+Check(InnDesk.CanRequest(0, false, 0) && !InnDesk.CanRequest(1, false, 2999) &&
+    InnDesk.CanRequest(1, false, 3000) && !InnDesk.CanRequest(2, true, 10000) &&
+    !InnDesk.CanRequest(3, false, 10000), "前台仅在完全没有响应时限次重试");
+var warps = game.Excel.GetSheet<Warp>();
+var keepers = game.Excel.GetSheet<ENpcBase>();
 foreach (var room in rooms)
 {
+    var desk = InnDesk.For(room.Id);
+    var warp = warps.GetRow(room.Warp);
+    var sheet = warp.WarpLogic.Value.WarpName.ToString();
+    Check(warp.TerritoryType.RowId == room.Id && sheet.StartsWith("WarpInn", StringComparison.Ordinal), "对应旅馆脚本");
+    var script = InnScript.Read(warp, game.Excel.GetSheet<RawRow>(name: "warp/" + sheet)) ??
+        throw new InvalidOperationException("未识别旅馆脚本 " + sheet);
+    Check(desk.Zone != 0 && desk.Zone != room.Id && desk.Matches(desk.Keeper, desk.Position) &&
+          !desk.Matches(0, desk.Position) && !desk.Matches(desk.Keeper, desk.Position + new Vector3(4, 0, 0)),
+          "前台定位和异地排除");
+    foreach (var k in new[] { desk.Keeper, desk.Alternate }.Where(x => x != 0))
+        Check(keepers.GetRow(k).ENpcData.ToArray().Any(x => x.RowId == room.Warp), "前台实际持有指定客房入口");
+    var front = levels.Where(l => l.Type == 8 && (l.Object.RowId == desk.Keeper || l.Object.RowId == desk.Alternate) &&
+        l.Territory.RowId == desk.Zone).ToArray();
+    if (room.Id is not (178 or 629))
+        Check(front.Any(l => desk.Matches(l.Object.RowId, new(l.X, l.Y, l.Z))), "可定位前台与游戏地点表一致");
+    Check(script.Entry == (room.Id switch { 843 or 990 => "移动到休息室", 1205 => "去船头小屋", _ => "去客房" }) &&
+          script.Select(["取消", script.Entry], false) == 1 &&
+          script.Select(["取消", "询问有关客房内的禁止事项"], false) < 0 &&
+          script.Select([script.Entry, script.Entry], false) < 0, "仅点选唯一客房项");
+    Check(script.Lines.All(script.MatchesLine) && !script.MatchesLine("其他任务对话"), "限定旅馆脚本对白");
+    var line = script.Lines[0];
+    Check(script.Dialogue("前台", "前台", line) == line && script.Dialogue("前台", line, "前台") == line &&
+          script.Dialogue("前台", "其他人", line) == null && script.Dialogue("前台", "前台", "其他对话") == null,
+          "前台及对白必须同时匹配");
+    if (script.Topic.Length > 0)
+        Check(script.Select(["任务", script.Topic], true) == 1 && script.Select(["任务", script.Topic], false) < 0 &&
+              script.Select([script.Topic, script.Topic], true) < 0, "兼任任务的前台只进入唯一旅馆话题");
+    Check(!script.Confirms("要支付传送费吗？", true, true), "不接受额外支付弹窗");
+    if (room.Id == 177)
+        Check(desk.Zone == 128 && desk.Keeper == 1000974 &&
+              script.MatchesLine("哟，这里是后桅旅店接待处。\n有什么需要帮忙的吗？啊哈哈！") &&
+              script.Select(["去客房", "什么是“后桅旅店”？", "取消"], false) == 0, "海都前台对白和入住入口");
+    if (room.Id == 990)
+        Check(desk.Matches(1046835, new(-101.738f, 4.3575f, .757f)) &&
+              script.MatchesLine("冒险者，欢迎回来！要直接进入休息室休息吗？"), "旧萨雷安剧情替换前台及动态称呼");
     Check(TravelCatalog.Choose(rooms, 0, room.City, prices) == room, "主城优先于异地低价");
     Check(TravelCatalog.Choose(rooms, 0, room.Id, prices) == room, "已在客房");
     Check(TravelCatalog.Choose(rooms, room.Id, 1186, prices) == room, "指定客房不改选");

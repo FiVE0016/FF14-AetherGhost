@@ -595,7 +595,7 @@ internal sealed unsafe partial class DockManager
         var fullscreen = group.WindowMode == GroupWindowMode.Fullscreen;
         var style = ImGui.GetStyle();
 
-        // 结构上的关键改动：组合窗口只占顶部一条（标题栏 + 控件行 + 标签行），
+        // 结构上的关键改动：组合窗口只占顶部一条（带控件的标题栏和标签行），
         // 不再覆盖成员区域。原因：SeparateViewports 打开时，每个插件窗口都是独立的
         // 操作系统级窗口；一个盖满内容区的容器必然压在成员窗口上面——既挡画面又吃掉点击，
         // 把它画成透明也只能让遮挡看不见。只要容器不覆盖成员区域，
@@ -639,7 +639,7 @@ internal sealed unsafe partial class DockManager
 
         // 条窗口尺寸固定：宽度跟组合区域走，高度只够放下标题栏和标签行。
         ImGui.SetNextWindowSize(new Vector2(Math.Max(160, group.Bounds.Width), stripHeight), ImGuiCond.Always);
-        // 主菜单（标题栏 + 控制按钮 + 标签栏）要能正常被点到最前面。
+        // 主菜单（标题栏和标签栏）要能正常被点到最前面。
         // 之前为了不遮挡成员窗口设了 NoBringToFrontOnFocus，副作用是副屏上任何窗口都能盖住它、
         // 点它也不会到前面。现在结构上它只占顶部一条，不会覆盖内容区，所以去掉这个限制。
         var flags = ImGuiWindowFlags.NoDocking | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse
@@ -676,8 +676,8 @@ internal sealed unsafe partial class DockManager
 
             if (visible && !collapsed)
             {
-                DrawWindowControls(group);
-                DrawTabBar(group);
+                var reserved = DrawWindowControls(group, cornerMode, fullscreen);
+                DrawTabBar(group, reserved.Left, reserved.Right);
                 // 光标位于最后一行底边加行间距处，已经包含标题栏与顶部内边距。
                 var controlsBottom = ImGui.GetCursorScreenPos().Y - style.ItemSpacing.Y;
                 var measured = MathF.Ceiling(controlsBottom - window.Pos.Y + paddingY + borderSize);
@@ -720,8 +720,7 @@ internal sealed unsafe partial class DockManager
     {
         var style = ImGui.GetStyle();
         var titleBar = fullscreen ? 0f : ImGui.GetFontSize() + style.FramePadding.Y * 2;
-        var row = ImGui.GetFrameHeight() + style.ItemSpacing.Y;
-        return titleBar + row * 2 + 4f + style.WindowBorderSize * 2;
+        return MathF.Ceiling(titleBar + ImGui.GetFrameHeight() + 4f + (fullscreen ? 0 : style.WindowBorderSize * 2));
     }
 
     private readonly HashSet<string> stackLogged = new(StringComparer.OrdinalIgnoreCase);
@@ -751,7 +750,7 @@ internal sealed unsafe partial class DockManager
     }
 
     /// <summary>组合窗口顶部自绘的标签栏。不再依赖 ImGui 的停靠选项卡，顺序完全由成员列表决定。</summary>
-    private void DrawTabBar(ManagedGroup group)
+    private void DrawTabBar(ManagedGroup group, float left, float right)
     {
         if (group.Members.Count == 0) return;
         EnsureSelectedMember(group);
@@ -764,8 +763,8 @@ internal sealed unsafe partial class DockManager
         var rects = new List<TabRect>(members.Length);
         var memberIndexes = new List<int>(members.Length);
         var style = ImGui.GetStyle();
-        var rowWidth = ImGui.GetContentRegionAvail().X;
-        var rowRight = ImGui.GetCursorScreenPos().X + rowWidth;
+        var rowWidth = Math.Max(1, ImGui.GetContentRegionAvail().X - left - right);
+        var rowRight = ImGui.GetCursorScreenPos().X + left + rowWidth;
         var closeSize = ImGui.GetFrameHeight();
         const float closeGap = 1f;
         var first = true;
@@ -804,6 +803,7 @@ internal sealed unsafe partial class DockManager
             var preferredWidth = MathF.Ceiling(ImGui.CalcTextSize(caption, hideTextAfterDoubleHash: true).X + 2 * style.FramePadding.X);
             var labelWidth = Math.Clamp(preferredWidth, 1f, Math.Max(1f, rowWidth - closeWidth));
             if (!first && lastRight + style.ItemSpacing.X + labelWidth + closeWidth <= rowRight) ImGui.SameLine();
+            else if (left > 0) ImGui.SetCursorPosX(ImGui.GetCursorPosX() + left);
             first = false;
             var selected = group.SelectedMemberId == member.WindowId;
             if (selected) ImGui.PushStyleColor(ImGuiCol.Button, ToolboxUi.Selected);
@@ -1402,81 +1402,103 @@ internal sealed unsafe partial class DockManager
         save();
     }
 
-    private void DrawWindowControls(ManagedGroup group)
+    // ImGui clips widgets to the content area by default. Lift the clip for
+    // this row only, restoring the original cursor before laying out the tabs.
+    // In borderless mode reserve the right edge of the tab row instead.
+    private (float Left, float Right) DrawWindowControls(ManagedGroup group, bool corner, bool fullscreen)
     {
-        // The toolbar remains visible in borderless mode, giving it a reliable exit.
-        ImGui.PushID("WindowControls");
-        var corner = config.HideToCorner && group.WindowMode != GroupWindowMode.Normal;
-        if (corner)
-        {
-            // Reserve space in the top left even in borderless mode, where there is no title bar.
-            if (config.ExpandCorner == ExpandButtonCorner.TopLeft)
-                ImGui.SetCursorPosX(ImGui.GetCursorPosX() + CornerButtonSize() + ImGui.GetStyle().ItemSpacing.X);
-        }
-        else
-        {
-            if (ImGui.SmallButton("-##Minimize")) Minimize(group);
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("最小化为标题栏");
-            ImGui.SameLine();
-        }
-        if (ImGui.SmallButton(group.WindowMode == GroupWindowMode.Maximized ? "还原##Maximize" : "[]##Maximize"))
-            SetWindowMode(group, group.WindowMode == GroupWindowMode.Maximized ? GroupWindowMode.Normal : GroupWindowMode.Maximized);
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip("最大化到当前屏幕工作区／还原");
-        ImGui.SameLine();
-        if (ImGui.SmallButton(group.WindowMode == GroupWindowMode.Fullscreen ? "退出全屏##Fullscreen" : "全屏##Fullscreen"))
-            SetWindowMode(group, group.WindowMode == GroupWindowMode.Fullscreen ? GroupWindowMode.Normal : GroupWindowMode.Fullscreen);
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip("当前屏幕无边框全屏／还原");
-        if (corner)
-        {
-            ImGui.SameLine(0, ImGui.GetStyle().ItemSpacing.X * 2.5f);
-            ImGui.PushStyleColor(ImGuiCol.Button, 0xA2352733u);
-            ImGui.PushStyleColor(ImGuiCol.ButtonHovered, 0xCE483E77u);
-            ImGui.PushStyleColor(ImGuiCol.ButtonActive, 0xD63D2C61u);
-            var close = ImGui.SmallButton("× 关闭组合##CloseGroup");
-            ImGui.PopStyleColor(3);
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("解除组合并还原成员窗口");
-            if (close) Release(group);
-        }
-        if (group.WindowMode == GroupWindowMode.Normal)
-        {
-            // 缩放：组合底边已经属于成员窗口，原生拖边框不适用，改为按住「尺寸」拖动。
-            ImGui.SameLine();
-            ImGui.SmallButton("尺寸##ResizeGrip");
-            if (ImGui.IsItemActive())
-            {
-                var delta = ImGui.GetIO().MouseDelta;
-                if (Math.Abs(delta.X) > 0.01f || Math.Abs(delta.Y) > 0.01f)
-                {
-                    group.Bounds = new ScreenRect(group.Bounds.X, group.Bounds.Y,
-                        Math.Max(160, group.Bounds.Width + delta.X),
-                        Math.Max(160, group.Bounds.Height + delta.Y));
-                    group.Dirty = true;
-                    group.LastGeometryChange = DateTime.UtcNow;
-                    // 立即把条窗口宽度改到新值，避免拖动时视觉落后一帧。
-                    ImGui.SetWindowSize(group.NativeName, new Vector2(group.Bounds.Width, ImGui.GetWindowSize().Y), ImGuiCond.Always);
-                }
-            }
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("按住拖动调整组合大小：向右下变大，向左上变小");
+        var cursor = ImGui.GetCursorScreenPos();
+        var pos = ImGui.GetWindowPos();
+        var style = ImGui.GetStyle();
+        var em = ImGui.GetFontSize();
+        var frame = ImGui.GetFrameHeight();
+        var width = ImGui.GetWindowWidth();
+        var normal = group.WindowMode == GroupWindowMode.Normal;
+        var max = group.WindowMode == GroupWindowMode.Maximized;
+        var close = corner || fullscreen;
+        var left = corner && config.ExpandCorner == ExpandButtonCorner.TopLeft ? CornerButtonSize() + 4 : 0;
+        var right = corner && config.ExpandCorner == ExpandButtonCorner.TopRight ? CornerButtonSize() + 4 :
+            !close ? frame + style.FramePadding.X : 4;
+        if (!corner && !fullscreen && style.WindowMenuButtonPosition == ImGuiDir.Right) right += frame;
+        var top = MathF.Round(fullscreen ? cursor.Y : pos.Y);
+        var height = MathF.Max(em, MathF.Floor(frame - 4));
+        var gap = MathF.Max(2, MathF.Round(.28f * em));
+        var maxText = max ? "还原" : "最大化";
+        var fullText = fullscreen ? "退出全屏" : "全屏";
+        var room = width - left - right - (fullscreen ? 7 : 5) * em;
+        var compact = false;
+        float Slot(string label) => compact ? MathF.Ceiling(em * 1.36f) :
+            MathF.Ceiling(ImGui.CalcTextSize(label).X + em * 1.07f);
+        float Total() => Slot(maxText) + Slot(fullText) + gap + (corner ? 0 : Slot("收起") + gap) +
+            (normal ? Slot("尺寸") + gap : 0) + (close ? Slot("× 关闭组合") + gap : 0);
+        compact = Total() > room;
+        var span = Total();
+        var x = MathF.Floor(pos.X + width - right - span);
+        var y = top + MathF.Floor((frame - height) * .5f);
+        var origin = x;
 
-            // 拖动：顶部条被按钮和标签占满，几乎没有可拖的空白，ImGui 原生拖动没地方下手。
-            // 这里补一条可拖区域，按住即可整体移动（条窗口不动的话，成员窗口也跟不过去）。
-            ImGui.SameLine();
-            var dragSize = new Vector2(Math.Max(24f, ImGui.GetContentRegionAvail().X), ImGui.GetFrameHeight());
-            ImGui.InvisibleButton("##DragBar", dragSize);
-            if (ImGui.IsItemActive())
+        bool Button(string id, string label, string symbol, string hint)
+        {
+            var w = Slot(label);
+            ImGui.SetCursorScreenPos(new Vector2(x, y));
+            var pressed = ImGui.Button((compact ? symbol : label) + "###" + id, new Vector2(w, height));
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip(hint);
+            x += gap + w;
+            return pressed;
+        }
+
+        ImGui.PushID("WindowControls");
+        ImGui.PushClipRect(new Vector2(origin, top), new Vector2(pos.X + width - right, top + frame), false);
+        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, Vector2.Zero);
+        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 3);
+        try
+        {
+            // Long custom titles must not be visible through the control labels.
+            if (!fullscreen && ImGui.CalcTextSize(group.Title).X + frame * 2 > origin - pos.X)
+                ImGui.GetWindowDrawList().AddRectFilled(new(origin, top), new(pos.X + width - right, top + frame),
+                    ImGui.GetColorU32(ImGui.GetStyle().Colors[(int)ImGuiCol.TitleBgActive] with { W = 1 }));
+            if (!corner && Button("Minimize", "收起", "-", "最小化为标题栏")) Minimize(group);
+            if (Button("Maximize", maxText, max ? "还" : "大", "最大化到当前屏幕工作区／还原"))
+                SetWindowMode(group, max ? GroupWindowMode.Normal : GroupWindowMode.Maximized);
+            if (Button("Fullscreen", fullText, fullscreen ? "退" : "全", "当前屏幕无边框全屏／还原"))
+                SetWindowMode(group, fullscreen ? GroupWindowMode.Normal : GroupWindowMode.Fullscreen);
+            if (close)
             {
-                var delta = ImGui.GetIO().MouseDelta;
-                if (Math.Abs(delta.X) > 0.01f || Math.Abs(delta.Y) > 0.01f)
+                ImGui.PushStyleColor(ImGuiCol.Button, 0xA2352733u);
+                ImGui.PushStyleColor(ImGuiCol.ButtonHovered, 0xCE483E77u);
+                ImGui.PushStyleColor(ImGuiCol.ButtonActive, 0xD63D2C61u);
+                bool release;
+                try { release = Button("CloseGroup", "× 关闭组合", "×", "解除组合并还原成员窗口"); }
+                finally { ImGui.PopStyleColor(3); }
+                if (release) Release(group);
+            }
+            if (normal)
+            {
+                Button("ResizeGrip", "尺寸", "尺", "按住拖动调整组合大小");
+                if (ImGui.IsItemActive())
                 {
-                    group.Bounds = new ScreenRect(group.Bounds.X + delta.X, group.Bounds.Y + delta.Y, group.Bounds.Width, group.Bounds.Height);
-                    group.Dirty = true;
-                    group.LastGeometryChange = DateTime.UtcNow;
-                    ImGui.SetWindowPos(group.NativeName, group.Bounds.Position, ImGuiCond.Always);
+                    var delta = ImGui.GetIO().MouseDelta;
+                    if (Math.Abs(delta.X) > 0.01f || Math.Abs(delta.Y) > 0.01f)
+                    {
+                        group.Bounds = new ScreenRect(group.Bounds.X, group.Bounds.Y,
+                            Math.Max(160, group.Bounds.Width + delta.X), Math.Max(160, group.Bounds.Height + delta.Y));
+                        group.Dirty = true;
+                        group.LastGeometryChange = DateTime.UtcNow;
+                        ImGui.SetWindowSize(group.NativeName, new Vector2(group.Bounds.Width, ImGui.GetWindowSize().Y), ImGuiCond.Always);
+                    }
                 }
             }
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("按住拖动移动整个组合");
         }
-        ImGui.PopID();
+        finally
+        {
+            ImGui.PopStyleVar(2);
+            ImGui.PopClipRect();
+            ImGui.PopID();
+            ImGui.SetCursorScreenPos(cursor);
+        }
+        // Corner triangles can extend a few pixels below a native title.
+        var inset = fullscreen || CornerButtonSize() > frame ? left : 0;
+        return (inset, fullscreen ? span + gap + right : corner ? right : 0);
     }
 
     public List<WindowCandidate> Candidates()

@@ -77,8 +77,8 @@ internal sealed partial class QuickWorldVisit : IDisposable
         this.objects = objects;
         this.gui = gui;
         this.data = data;
-        toRoom = pi.GetIpcSubscriber<uint, Dictionary<string, object>, Task>("MappingTheRealm.PathToTerritory");
-        roomGate = new(toRoom);
+        toDesk = pi.GetIpcSubscriber<uint, Vector3, float, bool, Dictionary<string, object>, Task>("MappingTheRealm.PathToArea");
+        deskGate = new(toDesk);
         crystals = new(data, objects, client, flags, gui, party);
         this.log = log;
         worlds = WorldVisitCatalog.Build(data.GetExcelSheet<World>());
@@ -227,10 +227,16 @@ internal sealed partial class QuickWorldVisit : IDisposable
         next = now + 150;
         if (loading || player.ContentId == 0)
         {
-            if (route == null && transfer == null && !submitted && !menu.Submitted && !menu.DailyPending) { End("正在换区，请稍后再试。"); return; }
+            if (deskVisit == null && route == null && transfer == null && !submitted && !menu.Submitted && !menu.DailyPending)
+            { End("正在换区，请稍后再试。"); return; }
             stable = 0;
             return;
         }
+        if (deskVisit != null && player.CurrentWorld.RowId == source &&
+            client.TerritoryType == destinationRoom.Id)
+        { End($"已进入{destinationRoom.Name}。"); return; }
+        if (deskVisit != null && (flags[ConditionFlag.WatchingCutscene] || flags[ConditionFlag.WatchingCutscene78] ||
+            flags[ConditionFlag.OccupiedInCutSceneEvent])) return;
         if (client.IsPvP || flags[ConditionFlag.InCombat] || flags[ConditionFlag.Unconscious] ||
             flags[ConditionFlag.BoundByDuty] || flags[ConditionFlag.BoundByDuty56] || flags[ConditionFlag.BoundByDuty95] ||
             flags[ConditionFlag.RidingPillion] || flags[ConditionFlag.OperatingSiegeMachine] ||
@@ -441,6 +447,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
         target = default;
         journey = Trip.None;
         destinationRoom = default;
+        deskVisit = null;
         chosenCrystal = null;
         sawLoading = false;
         refreshAt = 0;

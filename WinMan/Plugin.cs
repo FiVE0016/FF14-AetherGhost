@@ -507,7 +507,7 @@ internal sealed partial class WindowManagerModule
         ImGui.EndDisabled();
         ToolboxHelp.Inline(WindowHelpTopics.CornerButtonHoverOnly);
         if (hideToCorner)
-            ImGui.TextWrapped("点击角落的黑色半透明三角形即可收起或展开，在原处再点一次就能切回。关闭组合请用工具栏上的关闭按钮。");
+            ImGui.TextWrapped("点击角落的黑色半透明三角形即可收起或展开，在原处再点一次就能切回。关闭组合请点标题栏右侧的「关闭组合」。无边框全屏时按钮在页签行右侧。");
         var snap = config.SnapOnRelease;
         if (ToolboxUi.Toggle("组合拖动结束后贴近屏幕边缘", ref snap)) { config.SnapOnRelease = snap; changed = true; }
         ToolboxHelp.Inline(WindowHelpTopics.SnapEdges);

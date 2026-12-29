@@ -79,19 +79,37 @@ internal static class GhostUi
     internal const uint Track = 0xD484610D, TrackOff = 0xB4513722, Knob = 0xEEEDDA98;
     internal static float Em => ImGui.GetFontSize();
 
-    internal static void Label(Vector2 leftCenter, string text, uint color, float width, float scale = 1)
+    internal static Vector2 Pixel(Vector2 p) => new(MathF.Round(p.X), MathF.Round(p.Y));
+
+    // Use the user's current baked font. Scaling the bitmap to make small
+    // captions wastes the original strokes of complex Chinese characters.
+    internal static void Label(Vector2 leftCenter, string text, uint color, float width)
     {
         if (width <= 0 || string.IsNullOrEmpty(text)) return;
         var draw = ImGui.GetWindowDrawList();
-        var height = Em * scale;
-        var start = leftCenter - new Vector2(0, height * .5f);
-        if (ImGui.CalcTextSize(text).X * scale > width)
-        {
-            draw.PushClipRect(start - new Vector2(0, 2), start + new Vector2(width, height + 3), true);
-            try { draw.AddText(ImGui.GetFont(), height, start, color, text, 0); }
-            finally { draw.PopClipRect(); }
-        }
-        else draw.AddText(ImGui.GetFont(), height, start, color, text, 0);
+        var size = ImGui.CalcTextSize(text);
+        var start = Pixel(leftCenter - new Vector2(0, size.Y * .5f));
+        if (size.X <= width) { draw.AddText(start, color, text); return; }
+        draw.PushClipRect(start - new Vector2(0, 2), start + new Vector2(width, size.Y + 3), true);
+        try { draw.AddText(start, color, text); }
+        finally { draw.PopClipRect(); }
+    }
+
+    internal static void SectionLine(string label, bool prominent)
+    {
+        var p = ImGui.GetCursorScreenPos();
+        var width = Math.Max(1, ImGui.GetContentRegionAvail().X);
+        var f = Em;
+        var h = MathF.Ceiling(f * 1.55f);
+        var middle = p.Y + h * .5f;
+        var d = ImGui.GetWindowDrawList();
+        ImGui.Dummy(new Vector2(width, h));
+        var indent = prominent ? .72f * f : 0;
+        if (prominent)
+            d.AddRectFilled(Pixel(new(p.X, middle - f * .47f)), Pixel(new(p.X + Math.Max(2, f * .17f), middle + f * .47f)), Ice);
+        Label(new(p.X + indent, middle), label, prominent ? White : Muted, width - indent);
+        var start = p.X + indent + ImGui.CalcTextSize(label).X + .83f * f;
+        if (start < p.X + width) d.AddLine(Pixel(new(start, middle)), Pixel(new(p.X + width, middle)), Line);
     }
 
     internal static void Surface(Vector2 p, Vector2 size, uint fill = Panel, uint border = Line)

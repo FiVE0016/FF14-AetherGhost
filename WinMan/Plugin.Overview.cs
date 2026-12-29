@@ -99,16 +99,15 @@ internal sealed partial class WindowManagerModule
         var statusColor = !state.LoggedIn ? Muted : state.InCombat ? Gold : Green;
         var statusY = p.Y + h * .256f;
         draw.AddCircleFilled(new(labelX + f * .2f, statusY), f * .19f, statusColor);
-        Label(new(labelX + f * .72f, statusY), summary, statusColor, space - f * .3f, .85f);
+        Label(new(labelX + f * .72f, statusY), summary, statusColor, space - f * .3f);
         var centerY = p.Y + h * .497f;
-        var jobSize = Math.Clamp((space - f * 3.2f) / Math.Max(f, ImGui.CalcTextSize(state.Job).X), 1f, compact ? 1.16f : 1.66f);
-        Label(new(labelX, centerY), state.Job, White, space, jobSize);
-        var delta = ImGui.CalcTextSize(state.Job).X * jobSize + f * .62f;
+        Label(new(labelX, centerY), state.Job, White, space);
+        var delta = ImGui.CalcTextSize(state.Job).X + f * .62f;
         if (state.LoggedIn && delta < space)
-            Label(new(labelX + delta, centerY + .12f * f), "Lv. " + state.Level, Ice, space - delta + f * .45f, .9f);
+            Label(new(labelX + delta, centerY + .12f * f), "Lv. " + state.Level, Ice, space - delta + f * .45f);
         var areaY = p.Y + h * .755f;
         art?.Symbol(16, new(labelX + f * .45f, areaY), f, Muted);
-        Label(new(labelX + f * 1.26f, areaY), state.Area, Text, space - f, .88f);
+        Label(new(labelX + f * 1.26f, areaY), state.Area, Text, space - f);
         if (ImGui.IsItemHovered() && state.LoggedIn)
             ImGui.SetTooltip($"{state.Name}   {state.Job} Lv. {state.Level}\n{state.Area}");
 
@@ -121,8 +120,8 @@ internal sealed partial class WindowManagerModule
         var y = start.Y + (small ? f * 1.18f : linksHeight * .5f);
         var bx = p.X + f * .88f;
         art?.Symbol(17, new(bx + f * .56f, y), f * 1.1f, Muted);
-        Label(new(bx + f * 1.5f, y), "插件联动", Text, f * 4.7f, .9f);
-        Label(new(p.X + width - f * 3.45f, y), "管理  ›", hovered ? White : Ice, f * 3.35f, .88f);
+        Label(new(bx + f * 1.5f, y), "插件联动", Text, f * 4.7f);
+        Label(new(p.X + width - f * 3.45f, y), "管理  ›", hovered ? White : Ice, f * 3.35f);
         var left = small ? bx : bx + f * 6.65f;
         if (small) y += f * 2.03f;
         var w = Math.Max(1, width - (left - p.X) - f * (small ? .55f : 3.9f));
@@ -133,7 +132,7 @@ internal sealed partial class WindowManagerModule
             var x = left + w * pos;
             var light = !state.PluginsKnown ? Muted : conflict ? Gold : loaded ? Green : Inactive;
             draw.AddCircleFilled(new(x + f * .2f, y), f * .2f, light);
-            Label(new(x + f * .75f, y), caption, loaded ? White : Muted, Math.Max(1, w * span - f * .8f), .86f);
+            Label(new(x + f * .75f, y), caption, loaded ? White : Muted, Math.Max(1, w * span - f * .8f));
         }
         Link(0, .34f, bossName, state.BossMod || state.Reborn, state.BossMod && state.Reborn);
         Link(.34f, .30f, compactLinks ? "Wrath" : "WrathCombo", state.WrathCombo);
@@ -292,12 +291,12 @@ internal sealed partial class WindowManagerModule
                 if (item.Icon >= 0) art?.Glyph(item.Icon, center, f * (slim ? 2.48f : 3.43f));
                 else art?.Symbol(item.Id switch { "stance" => 19, "attack" => 2, "sprint" => 9, _ => 3 }, center, f * 1.95f, Ice);
             }
-            Label(new(textX, cy - .73f * f), item.Title, White, span, slim ? .86f : 1);
+            Label(new(textX, cy - .73f * f), item.Title, White, span);
             var detail = available ? item.Description : missing == null ? "模块未就绪" :
                 missing.Contains("下载") ? "请下载德瑞捷" : "请启用德瑞捷";
             if (slim && available && ImGui.CalcTextSize(detail).X * .78f > span)
                 detail = on ? "已开启" : "已关闭";
-            Label(new(textX, cy + .75f * f), detail, Muted, span, slim ? .78f : .81f);
+            Label(new(textX, cy + .75f * f), detail, Muted, span);
             var right = p.X + size.X - f * .56f;
             var r = Math.Min(f * .58f, toggle * .2f);
             var pad = new Vector2(right - r * 3.85f, cy - r);

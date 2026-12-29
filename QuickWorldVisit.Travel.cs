@@ -1,3 +1,4 @@
+using System.Numerics;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Plugin.Ipc;
 using Dalamud.Plugin.Services;
@@ -11,8 +12,8 @@ internal sealed partial class QuickWorldVisit
 {
     private const string TravelCommand = "/agtravel";
     private readonly IDataManager data;
-    private readonly ICallGateSubscriber<uint, Dictionary<string, object>, Task> toRoom;
-    private readonly NavigationChannel roomGate;
+    private readonly ICallGateSubscriber<uint, Vector3, float, bool, Dictionary<string, object>, Task> toDesk;
+    private readonly NavigationChannel deskGate;
     private readonly bool travelRegistered;
     private enum Trip { None, Inn, Crystal }
     private Trip journey;
@@ -54,7 +55,7 @@ internal sealed partial class QuickWorldVisit
                 chat.Print("[机灵] /agtravel 可用参数有 tp 水晶名或编号、inn 旅馆名、world 服务器名、home、flag、stop。");
                 return;
         }
-        commands.ProcessCommand(page == Page.World ? "/windowfix world" : "/windowfix travel");
+        commands.ProcessCommand("/windowfix world");
     }
 
     private void BeginTravel(Trip type, string value = "", Quote? quote = null)
@@ -119,6 +120,12 @@ internal sealed partial class QuickWorldVisit
         }
 
         var snapshot = navigation.Poll(true);
+        if (deskVisit != null)
+        {
+            if (snapshot.Yield) { deskVisit.Resting = 0; return; }
+            PollDesk(deskVisit, now);
+            return;
+        }
         if (route != null)
         {
             if (!route.IsCompleted)
@@ -129,9 +136,12 @@ internal sealed partial class QuickWorldVisit
             }
             if (client.TerritoryType == destinationRoom.Id)
             { End($"已进入{destinationRoom.Name}。"); return; }
-            if (stable == 0) stable = now;
-            if (now - stable >= 3500)
-                End($"未能进入{destinationRoom.Name}，请检查旅馆解锁、交通和费用设置。未重复发起行程。");
+            if (!route.IsCompletedSuccessfully || client.TerritoryType != InnDesk.For(destinationRoom.Id).Zone)
+            { End($"未到达{destinationRoom.Name}前台，已停止，未重复发起跨区行程。"); return; }
+            route = null;
+            provider = null;
+            mayTeleport = false;
+            BeginDesk(now);
             return;
         }
         if (snapshot.Yield) { End("其他导航正在工作或暂停，未发起旅行。"); return; }
@@ -180,26 +190,28 @@ internal sealed partial class QuickWorldVisit
         }
         if (destinationRoom.Id == 0) { End("无法自动选定旅馆，请指定一座旅馆。"); return; }
         if (client.TerritoryType == destinationRoom.Id) { End($"已在{destinationRoom.Name}。"); return; }
+        var desk = InnDesk.For(destinationRoom.Id);
+        if (desk.Zone == 0) { End("没有核实这家旅馆的前台。"); return; }
         var mtr = navigation.VisitProvider;
-        if (mtr == null || !roomGate.Matches(mtr) || !mineGate.Matches(mtr) || !stopGate.Matches(mtr) ||
+        if (mtr == null || !deskGate.Matches(mtr) || !mineGate.Matches(mtr) || !stopGate.Matches(mtr) ||
             mineGate.Handler is not Func<bool> || stopGate.Handler is not Func<Task> ||
-            roomGate.Handler?.Method is not { ReturnType: var result } method || result != typeof(Task) ||
-            method.GetParameters() is not [var area, var settings] || area.ParameterType != typeof(uint) ||
-            !FlagRoute.Compatible(mtr, settings.ParameterType))
-        { End(navigation.VisitNotice() ?? "需要支持旅馆换区的 MappingTheRealm，请检查版本和启用状态。"); return; }
+            deskGate.Handler is not { } endpoint || !FlagRoute.Accepts(mtr, endpoint.Method))
+        { End(navigation.VisitNotice() ?? "需要支持范围寻路的 MappingTheRealm，请检查版本和启用状态。"); return; }
         var fare = prefs.Current.FlagFare;
         var requestedMount = prefs.Current.FlagMount;
         var mount = FlagRoute.ResolveMount(requestedMount, requestedMount > 0 && MountUnlocked((uint)requestedMount));
-        var options = FlagRoute.Options(fare, mount, false);
-        // The inn entrance is a zero-gil Warp. Keep it enabled under the
-        // free-route reserve while paid edges and party teleports stay blocked.
-        options["UseWarps"] = true;
+        var local = client.TerritoryType == desk.Zone;
+        var options = FlagRoute.Options(local ? FlagRoute.FreeOnly : fare, mount, local);
+        // The Limsa lift is a free zone transition. Let MTR use it even
+        // under a zero-gil budget. Stop outside the room, before talking.
+        options["UseWarps"] = !local;
+        options["UseAethernet"] = true;
         options["LandAndDismount"] = true;
         mayTeleport = FlagRoute.ConfigureTeleport(options, crystals.InParty);
         provider = mtr;
-        route = toRoom.InvokeFunc(destinationRoom.Id, options);
+        route = toDesk.InvokeFunc(desk.Zone, desk.Position, 2.75f, true, options);
         Observe(route);
-        Stage($"正在返回{destinationRoom.Label}，{FlagRoute.FareName(fare)}。抵达客房后结束。");
+        Stage($"正在前往{destinationRoom.Name}前台，{FlagRoute.FareName(local ? FlagRoute.FreeOnly : fare)}。");
     }
 
     private static unsafe bool MountUnlocked(uint id)

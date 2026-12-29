@@ -23,7 +23,7 @@ internal sealed partial class WindowManagerModule
         if (PanelHeading("最近事件", 14, expandEvents ? "收起" : "查看全部", new Vector2(w, h), out p))
             expandEvents = !expandEvents;
         var f = Em;
-        if (n == 0) Label(p + new Vector2(1.2f, 5f) * f, "本次运行暂无事件", Muted, w - 2 * f, .9f);
+        if (n == 0) Label(p + new Vector2(1.2f, 5f) * f, "本次运行暂无事件", Muted, w - 2 * f);
         var draw = ImGui.GetWindowDrawList();
         for (var i = 0; i < n; i++)
         {
@@ -33,10 +33,10 @@ internal sealed partial class WindowManagerModule
             if (i + 1 < n) draw.AddLine(point, point + new Vector2(0, 1.9f * f), Line);
             draw.AddCircleFilled(point, f * .15f, color);
             var compact = w < 21 * f;
-            Label(point + new Vector2(f * .64f, 0), compact ? entry.Time[..5] : entry.Time, Muted, f * 4.7f, .78f);
-            Label(point + new Vector2(f * (compact ? 3.46f : 5.25f), 0), entry.Category, color, f * 2.35f, .82f);
+            Label(point + new Vector2(f * .64f, 0), compact ? entry.Time[..5] : entry.Time, Muted, f * 4.7f);
+            Label(point + new Vector2(f * (compact ? 3.46f : 5.25f), 0), entry.Category, color, f * 2.35f);
             var offset = f * (compact ? 5.83f : 7.65f);
-            Label(point + new Vector2(offset, 0), entry.Message, Text, w - offset - 1.7f * f, .86f);
+            Label(point + new Vector2(offset, 0), entry.Message, Text, w - offset - 1.7f * f);
         }
         if (n != 0 && ImGui.IsItemHovered())
         {
@@ -55,7 +55,7 @@ internal sealed partial class WindowManagerModule
         art?.Symbol(icon, p + new Vector2(1.52f, 1.6f) * f, f * 1.15f, Ice);
         Label(p + new Vector2(2.72f, 1.6f) * f, name, White, size.X - 8 * f);
         var side = ImGui.CalcTextSize(action).X * .83f + f;
-        Label(p + new Vector2(size.X - side, 1.6f * f), action, hot ? Ice : Muted, side, .83f);
+        Label(p + new Vector2(size.X - side, 1.6f * f), action, hot ? Ice : Muted, side);
         ImGui.GetWindowDrawList().AddLine(p + new Vector2(1, 3.08f) * f, p + new Vector2(size.X - f, f * 3.08f), Line);
         return clicked;
     }
@@ -64,7 +64,7 @@ internal sealed partial class WindowManagerModule
     {
         if (navigation == null)
         {
-            Label(p + new Vector2(1.1f, 5f) * Em, "寻路管理未就绪", Muted, width - Em * 2, .9f);
+            Label(p + new Vector2(1.1f, 5f) * Em, "寻路管理未就绪", Muted, width - Em * 2);
             return;
         }
         var f = Em;
@@ -96,10 +96,10 @@ internal sealed partial class WindowManagerModule
             };
             var roleX = p.X + width - 7.9f * f;
             var statusX = p.X + width - 3.75f * f;
-            Label(start, label, White, roleX - start.X, .87f);
-            Label(new(roleX, start.Y), modeLabel, modeLabel == "首选" ? Ice : Muted, f * 3.3f, .8f);
+            Label(start, label, White, roleX - start.X);
+            Label(new(roleX, start.Y), modeLabel, modeLabel == "首选" ? Ice : Muted, f * 3.3f);
             ImGui.GetWindowDrawList().AddCircleFilled(new(statusX - .51f * f, start.Y), f * .16f, tint);
-            Label(new(statusX, start.Y), state, Text, 3.5f * f, .86f);
+            Label(new(statusX, start.Y), state, Text, 3.5f * f);
             if (row != 2)
                 ImGui.GetWindowDrawList().AddLine(start + new Vector2(0, 1.23f * f), new(p.X + width - f, start.Y + f * 1.23f), Line);
             if (ImGui.IsItemHovered() && Math.Abs(ImGui.GetMousePos().Y - start.Y) < f * 1.17f)
