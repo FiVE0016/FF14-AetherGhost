@@ -1,6 +1,7 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
+using LocalToolkit.Styling;
 using static LocalToolkit.WinMan.GhostUi;
 
 namespace LocalToolkit.WinMan;
@@ -197,6 +198,15 @@ internal sealed partial class WindowManagerModule
                 });
             return;
         }
+        // Keep both columns on one surface with a single vertical divider.
+        ImGui.PushStyleColor(ImGuiCol.ChildBg, Vector4.Zero);
+        try { DrawCenterColumns(width, compact); }
+        finally { ImGui.PopStyleColor(); }
+    }
+
+    private void DrawCenterColumns(float width, bool compact)
+    {
+        var f = Em;
         var height = Math.Max(f * 10, ImGui.GetContentRegionAvail().Y);
         if (!compact || !centerBack)
         {
@@ -207,7 +217,12 @@ internal sealed partial class WindowManagerModule
             if (compact) return;
             ImGui.SameLine();
         }
-        var shown = ImGui.BeginChild("##pluginInfo", new Vector2(0, height), true);
+        if (!compact)
+        {
+            var edge = ImGui.GetCursorScreenPos() - new Vector2(ImGui.GetStyle().ItemSpacing.X * .5f, 0);
+            ImGui.GetWindowDrawList().AddLine(edge, edge + new Vector2(0, height), Line);
+        }
+        var shown = ImGui.BeginChild("##pluginInfo", new Vector2(0, height), false);
         try
         {
             if (!shown) return;
@@ -243,10 +258,14 @@ internal sealed partial class WindowManagerModule
             {
                 if (Hit("##select", box)) { centerSelection = row.Key; centerBack = true; }
                 var hover = ImGui.IsItemHovered() || ImGui.IsItemFocused();
-                Surface(p, box, active || hover ? Light : Panel, active ? Ice : hover ? Edge : Line);
+                var draw = ImGui.GetWindowDrawList();
+                if (active || hover)
+                    draw.AddRectFilled(p, p + box, active ? UiPaint.Pack(ToolboxUi.Selected) : Light, .24f * f);
+                else draw.AddLine(p + new Vector2(.62f * f, box.Y), p + box - new Vector2(.62f * f, 0), Line);
+                if (active)
+                    draw.AddRectFilled(p + new Vector2(0, .71f * f), p + new Vector2(.19f, 2.93f) * f, Ice, .1f * f);
                 var icon = (launcherIcons ??= new LauncherIcons()).Get(row);
                 var c = p + new Vector2(1.91f, 1.82f) * f;
-                var draw = ImGui.GetWindowDrawList();
                 if (icon != null)
                 {
                     var half = new Vector2(f * 1.14f);
@@ -266,7 +285,7 @@ internal sealed partial class WindowManagerModule
                 draw.AddCircleFilled(p + new Vector2(w - f * .86f, f * 1.18f), f * .18f, dot);
                 if (preferences?.Current.FavoritePlugins?.Contains(row.Id) == true)
                     art?.Symbol(1, p + new Vector2(w - f * .86f, 2.46f * f), .86f * f, Gold);
-                if (hover) ImGui.SetTooltip(row.Name + "\n" + row.Source);
+                if (PointerOverItem()) ImGui.SetTooltip(row.Name + "\n" + row.Source);
             }
             finally { ImGui.PopID(); }
         }

@@ -80,7 +80,7 @@ internal sealed partial class WindowManagerModule
             visible: () => error == null && manager is { Ready: true, Error: null });
         try { manager = new DockManager(pi, config, Save, log, interop)
             {
-                IsUnloading = () => framework.IsFrameworkUnloading, Transparency = () => CurrentTransparency,
+                IsUnloading = () => framework.IsFrameworkUnloading, Transparency = () => CurrentTransparency, Appearance = BeginUiAppearance,
                 MouseClickThrough = () => preferences?.Current.MouseClickThrough == true,
             }; }
         catch (Exception ex) { error = DiagnosticPrivacy.Error(ex); log.Error("多屏窗口管理未启用，{Error}", error); }
@@ -229,9 +229,13 @@ internal sealed partial class WindowManagerModule
         var area = ImGui.GetMainViewport().WorkSize;
         var unit = ImGui.GetFontSize();
         ImGui.SetNextWindowSize(Vector2.Min(new Vector2(unit * 75, unit * 50), area * .88f), ImGuiCond.FirstUseEver);
-        ImGui.SetNextWindowSizeConstraints(new Vector2(500, 360), new Vector2(float.MaxValue));
-        if (focus) ImGui.SetNextWindowFocus();
-        return ImGui.Begin(SettingsWindowName, ref isOpen, WindowMouse.Flags(through));
+        ImGui.SetNextWindowSizeConstraints(new Vector2(23, 15) * unit, new Vector2(float.MaxValue));
+        if (focus)
+        {
+            ImGui.SetNextWindowCollapsed(false, ImGuiCond.Always);
+            ImGui.SetNextWindowFocus();
+        }
+        return ImGui.Begin(SettingsWindowName, ref isOpen, FixedPane | ImGuiWindowFlags.NoTitleBar | WindowMouse.Flags(through));
     }
 
     private void Draw()
@@ -241,6 +245,7 @@ internal sealed partial class WindowManagerModule
         catch (Exception ex) { error = DiagnosticPrivacy.Error(ex); log.Error("窗口管理初始化失败，{Error}", error); manager?.Dispose(); }
         if (manager?.MouseFrame == ImGui.GetFrameCount()) WindowMouse.Inhibit();
         if (!open) return;
+        using var appearance = BeginUiAppearance();
         using var theme = new ToolboxUi.Theme(CurrentTransparency);
         try
         {

@@ -108,7 +108,7 @@ internal sealed partial class WindowManagerModule
                     if (Hit("##feature" + title, size)) picked = i;
                     if (active && ToolboxUi.Jump != null) ImGui.SetScrollHereY(.45f);
                     var hovered = ImGui.IsItemHovered() || ImGui.IsItemFocused();
-                    if (active || hovered) draw.AddRectFilled(p, p + size, ToolboxUi.Backdrop(active ? 0xA5533511 : Light), .23f * f);
+                    if (active || hovered) draw.AddRectFilled(p, p + size, active ? ImGui.GetColorU32(ToolboxUi.Selected) : Light, .23f * f);
                     else draw.AddLine(p + new Vector2(.5f * f, height), p + size - new Vector2(.55f * f, 0), Line);
                     var hint = Guide.Entries.GetValueOrDefault(title)?.Hint;
                     var twoLines = height >= 2.7f * f && !string.IsNullOrEmpty(hint);

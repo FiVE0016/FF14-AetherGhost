@@ -84,6 +84,7 @@ internal sealed unsafe partial class DockManager
     private nint contextAddress;
     private volatile bool disposed;
     internal Func<bool> IsUnloading { get; init; } = static () => false;
+    internal Func<Styling.UiPaint.Scope>? Appearance { get; init; }
     internal Func<int>? Transparency { get; init; }
     internal Func<bool>? MouseClickThrough { get; init; }
     internal int MouseFrame { get; private set; } = -1;
@@ -486,6 +487,7 @@ internal sealed unsafe partial class DockManager
                 io.ConfigDockingWithShift = appliedShift = ShortcutKeys.DockingShift(io.KeyShift);
             }
             while (actions.TryDequeue(out var action)) action();
+            using var appearance = Appearance?.Invoke();
             using var palette = new ToolboxUi.Palette(Transparency?.Invoke() ?? LocalToolkit.Configuration.DefaultTransparency);
             DrawGroupCloseConfirmation();
             if (config.Groups.Count == 0 && (startupPending || startupHold))

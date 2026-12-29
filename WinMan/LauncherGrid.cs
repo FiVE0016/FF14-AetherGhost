@@ -34,7 +34,7 @@ internal static class LauncherGrid
         var active = overLeft && left || overRight && right;
         var outline = ImGui.GetColorU32(active ? accent : new Vector4(.55f, .72f, .83f, .32f));
 
-        draw.AddRectFilled(pos, end, ToolboxUi.Backdrop(0x98362213), round);
+        draw.AddRectFilled(pos, end, GhostUi.Panel, round);
         var hasIcon = false;
         if (icon != null)
         {

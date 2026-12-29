@@ -1,5 +1,6 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using LocalToolkit.Styling;
 using static LocalToolkit.WinMan.GhostUi;
 
 namespace LocalToolkit.WinMan;
@@ -24,7 +25,7 @@ internal sealed partial class WindowManagerModule
 
     private static (ToolPage? Page, int Icon)[] BuildMenu()
     {
-        // Page and icon IDs remain stable. The rail and compact picker share one display order.
+        // Stable page and icon IDs are also used by the search index.
         (ToolPage? Page, int Icon)[] menu =
         [
             (ToolPage.Overview, 0), (null, 1), (ToolPage.Combat, 3),
@@ -56,18 +57,27 @@ internal sealed partial class WindowManagerModule
         _ => throw new ArgumentOutOfRangeException(nameof(item)),
     };
 
-    private static string? MenuGroup(ToolPage? item) => item switch
+    // Keep the search registry alphabetical. Both navigation surfaces use the
+    // same groups, retaining pinyin order inside each one and all existing IDs.
+    private static readonly (ToolPage? Page, int Icon)[] RailPages = Menu.OrderBy(m => SectionIndex(m.Page)).ToArray();
+    private static readonly string[] GroupTitles = ["常用", "战斗辅助", "界面与工具", "插件与系统"];
+    private static int SectionIndex(ToolPage? item) => item switch
     {
-        ToolPage.Combat or ToolPage.Support or ToolPage.Mobility => "战斗辅助",
-        ToolPage.Windows or ToolPage.Input or ToolPage.Items or ToolPage.WorldVisit => "界面与工具",
-        ToolPage.Plugins or ToolPage.Languages or ToolPage.HostSettings or ToolPage.Maintenance or ToolPage.Manual => "插件与系统",
-        _ => null,
+        ToolPage.Combat or ToolPage.Support or ToolPage.Mobility => 1,
+        ToolPage.Windows or ToolPage.Input or ToolPage.Items or ToolPage.WorldVisit => 2,
+        ToolPage.Plugins or ToolPage.Languages or ToolPage.HostSettings or ToolPage.Maintenance or ToolPage.Manual => 3,
+        _ => 0,
     };
+
+    private static string? GroupStart(int index)
+    {
+        var group = SectionIndex(RailPages[index].Page);
+        return index == 0 || SectionIndex(RailPages[index - 1].Page) != group ? GroupTitles[group] : null;
+    }
 
     private static void MenuHint(ToolPage? item)
     {
-        if (ImGui.IsItemHovered() && MenuGroup(item) is { } group)
-            ImGui.SetTooltip($"{group} · {MenuTitle(item)}");
+        if (PointerOverItem()) ImGui.SetTooltip($"{GroupTitles[SectionIndex(item)]} · {MenuTitle(item)}");
     }
 
     private static void DrawWorldIcon(Vector2 center, float f, uint color)
@@ -132,180 +142,112 @@ internal sealed partial class WindowManagerModule
         return true;
     }
 
-    private void DrawRail()
+    private bool IsSelected(ToolPage? item) => string.IsNullOrWhiteSpace(search) &&
+        (favorites ? !item.HasValue : item == page);
+
+    private static bool HitAt(string id, Vector2 start, Vector2 size)
     {
-        var tight = ImGui.GetContentRegionAvail().Y < 41 * Em;
-        if (tight) ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(ImGui.GetStyle().ItemSpacing.X, Em * .16f));
-        try { DrawRailEntries(); }
-        finally { if (tight) ImGui.PopStyleVar(); }
+        ImGui.SetCursorScreenPos(start);
+        return Hit(id, size);
     }
 
-    private void DrawRailEntries()
+    private void DrawRail(float em)
     {
-        var f = Em;
-        var width = Math.Max(1, ImGui.GetContentRegionAvail().X);
-        var top = ImGui.GetCursorScreenPos();
+        var pos = ImGui.GetCursorScreenPos();
+        var size = ImGui.GetContentRegionAvail();
         var draw = ImGui.GetWindowDrawList();
-        if (art?.Brand is { } brand)
+        var pad = em * .64f;
+        var left = pos.X + pad;
+        var right = pos.X + size.X - pad;
+        var compact = size.Y < 32 * em;
+        var brand = Math.Clamp(size.Y * .117f, em * 2.6f, em * 5.3f);
+        var foot = (compact ? 2.55f : 4.35f) * em;
+        var section = compact ? .38f * em : Math.Clamp((size.Y - 25 * em) * .09f, em * 1.24f, em * 2.14f);
+        var row = Math.Min(3.42f * em, (size.Y - brand - foot - GroupTitles.Length * section - em * .6f) / RailPages.Length);
+        var bottom = pos.Y + size.Y;
+        var brandY = pos.Y + brand * .5f;
+        var selected = UiPaint.Pack(ToolboxUi.Selected);
+        var hover = Light;
+        draw.AddRectFilledMultiColor(pos, pos + new Vector2(size.X, brand),
+            WithOpacity(selected, .56f), WithOpacity(hover, .26f), 0, 0);
+        draw.AddLine(pos + new Vector2(size.X - 1, 0), pos + size - Vector2.UnitX, Line);
+        draw.AddLine(new(left, pos.Y + brand), new(right, pos.Y + brand), Line);
+        if (art?.Brand is { } logo)
         {
-            var w = width * .94f;
-            var p = top + new Vector2((width - w) * .5f, .15f * f);
-            draw.AddImage(brand.Handle, p, p + new Vector2(w, w * brand.Height / brand.Width), LogoTint);
-            ImGui.Dummy(new Vector2(width, w * brand.Height / brand.Width + .38f * f));
+            var scale = Math.Min((right - left) * .94f / logo.Width, brand * .84f / logo.Height);
+            var half = new Vector2(logo.Width, logo.Height) * (.5f * scale);
+            var center = new Vector2((left + right) * .5f, brandY);
+            draw.AddImage(logo.Handle, center - half, center + half, LogoTint);
         }
-        else ImGui.TextColored(ToolboxUi.Accent, "AETHER GHOST");
-        ImGui.Separator();
-        SectionLine("功能导航", false);
-        var reserved = f * 4.4f + ImGui.GetFrameHeight() + (Menu.Length + 4) * ImGui.GetStyle().ItemSpacing.Y;
-        var slot = Math.Clamp((ImGui.GetContentRegionAvail().Y - reserved) / Menu.Length, f * 1.52f, f * 3.05f);
-        var number = 0;
-        foreach (var (item, icon) in Menu)
+        else Label(new(left + .68f * em, brandY), "AETHER GHOST", White, right - left);
+
+        var y = pos.Y + brand + .13f * em;
+        for (var i = 0; i < RailPages.Length; ++i)
         {
-            var active = string.IsNullOrWhiteSpace(search) && (favorites ? !item.HasValue : item == page);
-            var title = MenuTitle(item);
-            var p = ImGui.GetCursorScreenPos();
-            var size = new Vector2(width, slot);
-            if (Hit("##nav" + icon, size)) SelectMenu(item);
+            if (GroupStart(i) is { } group)
+            {
+                var baseY = y + section * .54f;
+                if (!compact)
+                {
+                    var label = left + .65f * em;
+                    Label(new(label, baseY), group, Muted, right - label);
+                    var rule = label + ImGui.CalcTextSize(group).X + .68f * em;
+                    draw.AddLine(new(rule, baseY), new(right - .56f * em, baseY), Line);
+                }
+                else if (i > 0)
+                    draw.AddLine(new(left + .55f * em, baseY), new(right - .55f * em, baseY), Line);
+                y += section;
+            }
+            var (item, icon) = RailPages[i];
+            var start = new Vector2(left, y);
+            var end = new Vector2(right, y + row * .91f);
+            if (HitAt("##nav" + icon, start, end - start)) SelectMenu(item);
             MenuHint(item);
-            var cy = p.Y + slot * .5f;
-            if (active || ImGui.IsItemHovered() || ImGui.IsItemFocused())
-                draw.AddRectFilled(p, p + size, ToolboxUi.Backdrop(active ? 0xBD623F10 : Light), .25f * f);
+            var active = IsSelected(item);
+            var hovered = ImGui.IsItemHovered() || ImGui.IsItemFocused();
+            var mid = (start.Y + end.Y) * .5f;
             if (active)
             {
-                draw.AddRectFilled(new(p.X, cy - slot * .31f), new(p.X + f * .17f, cy + slot * .31f), Ice, 2);
-
+                draw.AddRectFilled(start, end, selected, .24f * em);
+                draw.AddRectFilled(new(start.X, mid - row * .28f), new(start.X + .19f * em, mid + row * .28f), Ice, .1f * em);
             }
-            if (item == ToolPage.Input)
-                InputSettingsPage.DrawIcon(new(p.X + f, cy), f * 1.13f, active ? Ice : Text);
-            else if (item == ToolPage.WorldVisit)
-                DrawWorldIcon(new(p.X + f, cy), f, active ? Ice : Text);
-            else art?.Symbol(icon, new(p.X + f, cy), f * 1.13f, active ? Ice : Text);
-            var index = (++number).ToString("00");
-            var x = width - .6f * f - ImGui.CalcTextSize(index).X;
-            var show = x > ImGui.CalcTextSize(title).X + f * 2.9f;
-            Label(new(p.X + f * 2.12f, cy), title, active ? White : Text, (show ? x : width) - f * 2.54f);
-            if (show) Label(new(p.X + x, cy), index, active ? Ice : Muted, width - x);
+            else if (hovered) draw.AddRectFilled(start, end, hover, .24f * em);
+            var anchor = new Vector2(left + 1.3f * em, mid);
+            var color = active ? Ice : hovered ? White : Text;
+            if (item == ToolPage.Input) InputSettingsPage.DrawIcon(anchor, em * 1.12f, color);
+            else if (item == ToolPage.WorldVisit) DrawWorldIcon(anchor, em, color);
+            else art?.Symbol(icon, anchor, 1.12f * em, color);
+            var title = MenuTitle(item);
+            var number = (i + 1).ToString("00");
+            var labelX = left + 2.49f * em;
+            var numberX = right - .38f * em - ImGui.CalcTextSize(number).X;
+            Label(new(labelX, mid), title, active || hovered ? White : Text, right - labelX);
+            if (labelX + ImGui.CalcTextSize(title).X + .32f * em <= numberX)
+                Label(new(numberX, mid), number, active ? White : Muted, right - numberX);
+            y += row;
         }
-        ImGui.Separator();
-        DrawHideAll();
-        var slack = ImGui.GetContentRegionAvail().Y - f * 3.7f;
-        if (slack > 0) ImGui.Dummy(new Vector2(1, slack));
-        var here = ImGui.GetCursorScreenPos();
-        var box = new Vector2(width, f * 3.2f);
-        ImGui.Dummy(box);
-        Surface(here, box);
-        var center = here + new Vector2(1.26f, 1.6f) * f;
-        draw.AddCircle(center, f * .86f, Edge);
-        draw.AddQuadFilled(center - new Vector2(0, .57f * f), center + new Vector2(f * .34f, 0),
-            center + new Vector2(0, .65f * f), center - new Vector2(f * .34f, 0), Ice);
-        var name = Player.Name;
-        Label(here + new Vector2(2.56f, .84f) * f, "守护者", Muted, width - f * 2.66f);
-        Label(here + new Vector2(2.56f, 2.1f) * f, name, White, width - f * 2.66f);
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip(name);
+
+        var quickSize = new Vector2(right - left - ToolboxHelp.InlineWidth, (compact ? 1.85f : 2.16f) * em);
+        var quickPos = new Vector2(left, bottom - foot + .23f * em);
+        draw.AddLine(new(left, bottom - foot - .17f * em), new(right, bottom - foot - .17f * em), Line);
+        if (HitAt("##hideAll", quickPos, quickSize)) commands.ProcessCommand("/xlui hide");
+        var tint = ImGui.IsItemHovered() || ImGui.IsItemFocused() ? White : Text;
+        draw.AddRectFilled(quickPos, quickPos + quickSize, UiPaint.Ink(UiPart.Button, ToolboxUi.Backdrop(0x9B34302C)), .22f * em);
+        draw.AddRect(quickPos, quickPos + quickSize, Line, .22f * em);
+        var midY = quickPos.Y + quickSize.Y * .5f;
+        var quickCenter = quickPos.X + quickSize.X * .5f;
+        Icon(Glyph.Window, new(quickCenter - 2.26f * em, midY), em, tint);
+        var halfWidth = ImGui.CalcTextSize("隐藏全部").X * .5f;
+        Label(new(quickCenter + .76f * em - halfWidth, midY), "隐藏全部", tint, quickSize.X);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(.8f * em));
+        try { ToolboxHelp.Inline(WindowHelpTopics.ToggleAll); }
+        finally { ImGui.PopStyleVar(); }
+        if (!compact) Label(new(left + .55f * em, bottom - em * .97f), "v" + DisplayVersion, Muted, right - left);
     }
 
-    private void DrawHideAll()
+    private void DrawAppearance()
     {
-        if (ImGui.SmallButton("隐藏全部")) commands.ProcessCommand("/xlui hide");
-        ToolboxHelp.Inline(WindowHelpTopics.ToggleAll);
-    }
-
-    private void DrawCompactNav()
-    {
-        var w = ImGui.GetContentRegionAvail().X;
-        if (w > Em * 23 && art?.Brand is { } brand)
-        {
-            var size = new Vector2(Em * 5.95f, Em * 5.95f * brand.Height / brand.Width);
-            var top = ImGui.GetCursorScreenPos();
-            ImGui.GetWindowDrawList().AddImage(brand.Handle, top, top + size, LogoTint);
-            ImGui.Dummy(size);
-            ImGui.SameLine();
-        }
-        ImGui.SetNextItemWidth(Math.Clamp(w * .30f, Em * 6, Em * 10));
-        if (ImGui.BeginCombo("##sections", MenuTitle(favorites ? null : page), ImGuiComboFlags.HeightLarge))
-        {
-            try
-            {
-                foreach (var (item, _) in Menu)
-                {
-                    var selected = favorites ? !item.HasValue : page == item;
-                    if (ImGui.Selectable(MenuTitle(item), selected)) SelectMenu(item);
-                    if (selected) ImGui.SetItemDefaultFocus();
-                    MenuHint(item);
-                }
-            }
-            finally { ImGui.EndCombo(); }
-        }
-        ToolboxHelp.SameLineIfFits(Em * 7);
-        DrawHideAll();
-        if (w > Em * 21)
-        {
-            ImGui.SameLine();
-            var row = ImGui.GetContentRegionAvail().X;
-            if (row > 1)
-            {
-                var name = Player.Name;
-                var start = ImGui.GetCursorScreenPos();
-                var line = ImGui.GetFrameHeight();
-                ImGui.Dummy(new Vector2(row, line));
-                Label(start + new Vector2(0, line * .5f), name, Text, row);
-                if (ImGui.IsItemHovered()) ImGui.SetTooltip(name);
-            }
-        }
-    }
-
-    private void DrawSearchBar(bool rail)
-    {
-        var w = ImGui.GetContentRegionAvail().X;
-        var back = favorites || search.Length > 0 || trail is { Count: > 0 };
-        if (rail && w > Em * 34)
-        {
-            var state = Player;
-            var f = Em;
-            var p = ImGui.GetCursorScreenPos();
-            var h = ImGui.GetFrameHeight();
-            var span = MathF.Max(f * 9, w - f * 29);
-            ImGui.Dummy(new Vector2(span - ImGui.GetStyle().ItemSpacing.X, h));
-            var mid = p.Y + h * .5f;
-            if (state.LoggedIn)
-            {
-                art?.Job(state.JobId, state.JobIcon, new(p.X + .72f * f, mid), 1.4f * f);
-                Label(new(p.X + 1.85f * f, mid), state.Job, White, span - 2.25f * f);
-                var dx = f * 2.74f + ImGui.CalcTextSize(state.Job).X;
-                if (span > dx + f * 5)
-                {
-                    var d = ImGui.GetWindowDrawList();
-                    d.AddLine(new(p.X + dx, mid - .48f * f), new(p.X + dx, mid + .48f * f), Edge);
-                    d.AddCircleFilled(new(p.X + dx + .93f * f, mid), .16f * f, state.InCombat ? Gold : Ice);
-                    Label(new(p.X + dx + 1.48f * f, mid), state.InCombat ? "战斗中" : "非战斗", Text, span - dx - f * 1.6f);
-                }
-            }
-            else Label(new(p.X, mid), "AETHER GHOST", Ice, span);
-            ImGui.SameLine();
-        }
-        var avail = ImGui.GetContentRegionAvail().X;
-        ImGui.SetNextItemWidth(Math.Max(Em * 5, avail - Em * (back ? 7.4f : 4)));
-        if (focusSearch)
-        {
-            ImGui.SetKeyboardFocusHere();
-            focusSearch = false;
-        }
-        if (ImGui.InputTextWithHint(alternateSearch ? "##toolSearchAlt" : "##toolSearch", "搜功能、首字母或命令，回车直达", ref search, 128))
-        {
-            favorites = false;
-            destination = null;
-        }
-        // The key accepting IME text must not also activate a destination.
-        else if ((ImGui.IsItemActive() || ImGui.IsItemDeactivated()) &&
-            (ImGui.IsKeyPressed(ImGuiKey.Enter, false) || ImGui.IsKeyPressed(ImGuiKey.KeypadEnter, false)))
-            OpenFirstResult();
-        if (back)
-        {
-            ToolboxHelp.SameLineIfFits(Em * 3.3f);
-            if (ImGui.Button(search.Length > 0 ? "清空" : "返回")) GoBack();
-        }
-        ToolboxHelp.SameLineIfFits(Em * 3.3f);
-        if (ImGui.Button("外观") || openAppearance)
+        if (openAppearance)
         {
             ImGui.OpenPopup("##appearance");
             openAppearance = false;
@@ -319,6 +261,7 @@ internal sealed partial class WindowManagerModule
                 if (preferences != null)
                 {
                     DrawTransparency();
+                    DrawColorEditor();
                     DrawMousePreference(true);
                     var enabled = preferences.Current.ShowWelcome;
                     if (ImGui.Checkbox("启动时显示欢迎页", ref enabled))
@@ -335,7 +278,6 @@ internal sealed partial class WindowManagerModule
             }
             finally { ImGui.EndPopup(); }
         }
-        if (appearanceError != null) ImGui.TextWrapped(appearanceError);
     }
 
     private void DrawMousePreference(bool popup)

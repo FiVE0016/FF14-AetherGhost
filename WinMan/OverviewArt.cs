@@ -1,3 +1,4 @@
+using LocalToolkit.Styling;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Textures;
@@ -72,11 +73,19 @@ internal sealed class OverviewArt(ITextureProvider provider, IPluginLog log)
 internal static class GhostUi
 {
     // ImDrawList colors are ABGR.
-    internal const uint Ice = 0xEDDBC055, White = 0xF2EFE1D0, Muted = 0xE3BCA58E, Text = 0xEBE0CBAC;
-    internal const uint Green = 0xEAB7C259, Gold = 0xED75ADD6, Line = 0xA26C4A2E, Panel = 0x70291206;
-    internal const uint Light = 0xA84A2C10, Edge = 0xB9976937, Inactive = 0xAC705746;
+    internal static uint Ice => UiPaint.Ink(UiPart.Accent, 0xFADBC055);
+    internal static uint White => UiPaint.Ink(UiPart.Title, 0xFFFCF8F7);
+    internal static uint Muted => UiPaint.Ink(UiPart.Muted, 0xF2CAC0B8);
+    internal static uint Text => UiPaint.Ink(UiPart.Text, 0xF8F2EDEA);
+    internal static uint Line => UiPaint.Ink(UiPart.Border, 0xAB60544F);
+    internal static uint Edge => UiPaint.Ink(UiPart.Border, 0xDB93847A);
+    internal static uint Panel => UiPaint.Ink(UiPart.Panel, ToolboxUi.Backdrop(0xBC13100E));
+    internal static uint Light => UiPaint.Ink(UiPart.Hover, ToolboxUi.Backdrop(0xC5433422));
+    internal static uint Track => UiPaint.Ink(UiPart.ToggleOn, 0xF7AD8F0B);
+    internal static uint TrackOff => UiPaint.Ink(UiPart.ToggleOff, 0xCC4B423C);
+    internal static uint Knob => UiPaint.Ink(UiPart.Knob, 0xFAFFFAE6);
+    internal const uint Green = 0xEAB7C259, Gold = 0xED75ADD6, Inactive = 0xAC705746;
     internal const uint ArtTint = 0xCCEDDBCC, BannerTint = 0xC9EBDBCA, LogoTint = 0xD8EEDBCD;
-    internal const uint Track = 0xD484610D, TrackOff = 0xB4513722, Knob = 0xEEEDDA98;
     internal static float Em => ImGui.GetFontSize();
 
     internal static Vector2 Pixel(Vector2 p) => new(MathF.Round(p.X), MathF.Round(p.Y));
@@ -112,11 +121,11 @@ internal static class GhostUi
         if (start < p.X + width) d.AddLine(Pixel(new(start, middle)), Pixel(new(p.X + width, middle)), Line);
     }
 
-    internal static void Surface(Vector2 p, Vector2 size, uint fill = Panel, uint border = Line)
+    internal static void Surface(Vector2 p, Vector2 size, uint? fill = null, uint? border = null)
     {
         var draw = ImGui.GetWindowDrawList();
-        draw.AddRectFilled(p, p + size, ToolboxUi.Backdrop(fill), Em * .55f);
-        draw.AddRect(p, p + size, border, Em * .55f);
+        draw.AddRectFilled(p, p + size, fill ?? Panel, Em * .24f);
+        draw.AddRect(p, p + size, border ?? Line, Em * .24f);
     }
 
     // Retain keyboard focus and button semantics for custom-drawn controls.

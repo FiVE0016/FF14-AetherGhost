@@ -1,5 +1,6 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using LocalToolkit.Styling;
 using static LocalToolkit.WinMan.GhostUi;
 
 namespace LocalToolkit.WinMan;
@@ -21,67 +22,98 @@ internal sealed partial class WindowManagerModule
     private HashSet<string>? lastFavorites;
     private ToolLink[] results = [];
 
+    private const ImGuiWindowFlags FixedPane = ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
+    private bool Listing => favorites || !string.IsNullOrWhiteSpace(search);
+
     private void DrawSettings()
     {
+        var em = Em;
         var focus = focusRequested;
         focusRequested = false;
-        var em = Em;
         ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 0f);
-        ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, .25f * em);
-        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, .18f * em);
-        var visible = BeginSettingsWindow(ref open, focus, preferences?.Current.MouseClickThrough == true);
+        ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, em * .27f);
+        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, em * .18f);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
         try
         {
-            if (!visible) return;
-            var font = ImGui.GetFontSize();
-            if (DrawWelcome()) return;
-            var rail = ImGui.GetContentRegionAvail().X >= font * 44;
-            if (rail)
-            {
-                ImGui.PushStyleColor(ImGuiCol.ChildBg, ToolboxUi.Rail);
-                try
-                {
-                    var shown = ImGui.BeginChild("##navigation", new Vector2(font * 13.55f, 0), true);
-                    try { if (shown) DrawRail(); }
-                    finally { ImGui.EndChild(); }
-                }
-                finally { ImGui.PopStyleColor(); }
-                ImGui.SameLine();
-            }
-            else DrawCompactNav();
-            var body = ImGui.BeginChild("##body", Vector2.Zero, false);
+            var shown = BeginSettingsWindow(ref open, focus, preferences?.Current.MouseClickThrough == true);
             try
             {
-                if (!body) return;
-                DrawSearchBar(rail);
-                if (commandNotice != null) ImGui.TextWrapped(commandNotice);
-                if (favoriteError != null) ImGui.TextWrapped(favoriteError);
-                var listing = favorites || !string.IsNullOrWhiteSpace(search);
-                if (ImGui.GetContentRegionAvail().Y > 11 * em) DrawPageHeading();
-                var id = listing ? "##find" : $"##page{(int)page}.{windowTab}";
-                if (!listing && page == ToolPage.Manual) { ToolboxHelp.DrawManual(); return; }
-                var home = !listing && page == ToolPage.Overview;
-                ImGui.PushStyleColor(ImGuiCol.ChildBg, home ? Vector4.Zero : ToolboxUi.Surface);
-                try
+                if (!shown || DrawWelcome()) return;
+                var root = ImGuiP.GetCurrentWindow();
+                var available = ImGui.GetContentRegionAvail();
+                // A very short window also uses the menu so every page stays reachable.
+                var wide = available.X >= em * 46 && available.Y >= em * 26;
+                if (wide)
                 {
-                    var content = ImGui.BeginChild(id, Vector2.Zero, !home);
-                    try
-                    {
-                        if (!content) return;
-                        if (listing) DrawResults();
-                        else DrawPage();
-                    }
-                    finally { ImGui.EndChild(); }
+                    var width = Math.Clamp(available.X * .198f, em * 12.8f, em * 15.8f);
+                    ImGui.PushStyleColor(ImGuiCol.ChildBg, ToolboxUi.Rail);
+                    var rail = ImGui.BeginChild("##navigation", new Vector2(width, 0), false, FixedPane);
+                    try { if (rail) DrawRail(em); }
+                    finally { ImGui.EndChild(); ImGui.PopStyleColor(); }
+                    ImGui.SameLine(0, 0);
                 }
-                finally { ImGui.PopStyleColor(); }
+                ImGui.PushStyleColor(ImGuiCol.ChildBg, Vector4.Zero);
+                var body = ImGui.BeginChild("##body", Vector2.Zero, false, FixedPane);
+                try { if (body) DrawBody(root, em, wide); }
+                finally { ImGui.EndChild(); ImGui.PopStyleColor(); }
             }
-            finally { ImGui.EndChild(); }
+            finally { WindowMouse.Finish(); ImGui.End(); }
         }
-        finally { WindowMouse.Finish(); ImGui.End(); ImGui.PopStyleVar(3); }
+        finally { ImGui.PopStyleVar(4); }
     }
 
-    private void DrawPageHeading()
+    private void DrawBody(ImGuiWindowPtr root, float em, bool wide)
     {
+        var pos = ImGui.GetCursorScreenPos();
+        var size = ImGui.GetContentRegionAvail();
+        var inset = Math.Clamp(size.X * .027f, em * .7f, em * 1.7f);
+        var shortWindow = size.Y < 23 * em;
+        var row = Math.Max(ImGui.GetFrameHeight() + .72f * em, 2.36f * em);
+        var bar = wide ? Math.Max(row, Math.Clamp(size.Y * .072f, 2.85f * em, 3.45f * em)) : row * 2;
+        var foot = (shortWindow ? 1.85f : 2.2f) * em;
+        var hero = wide ? Math.Clamp(size.Y * .076f, 2.35f * em, 3.45f * em) : 0;
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(em * .73f));
+        try { DrawToolbar(root, pos, size.X, bar, inset, em, wide); }
+        finally { ImGui.PopStyleVar(); }
+        if (!open) return;
+        if (wide) DrawHeading(pos + new Vector2(0, bar), size.X, hero, inset, em);
+
+        var top = pos + new Vector2(inset, bar + hero + (wide ? .12f : .58f) * em);
+        var bottom = pos.Y + size.Y - foot;
+        ImGui.SetCursorScreenPos(top);
+        if (commandNotice != null) ImGui.TextWrapped(commandNotice);
+        if (favoriteError != null) ImGui.TextWrapped(favoriteError);
+        if (appearanceError != null) ImGui.TextWrapped(appearanceError);
+        top.Y = ImGui.GetCursorScreenPos().Y;
+        var area = new Vector2(size.X - 2 * inset, Math.Max(em * 2, bottom - top.Y - em * .58f));
+        var listing = Listing;
+        var home = !listing && page == ToolPage.Overview;
+        var id = listing ? "##find" : $"##page{(int)page}.{windowTab}";
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(em * .9f));
+        ImGui.PushStyleVar(ImGuiStyleVar.ChildBorderSize, 1f);
+        ImGui.PushStyleColor(ImGuiCol.ChildBg, home ? Vector4.Zero : ToolboxUi.Surface);
+        var content = ImGui.BeginChild(id, area, !home);
+        try
+        {
+            if (content)
+            {
+                if (listing) DrawResults();
+                else if (page == ToolPage.Manual) ToolboxHelp.DrawManual();
+                else DrawPage();
+            }
+        }
+        finally { ImGui.EndChild(); ImGui.PopStyleColor(); ImGui.PopStyleVar(2); }
+
+        DrawFooter(new Vector2(pos.X, bottom), size.X, foot, inset, em, wide);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(.8f * em));
+        try { DrawAppearance(); }
+        finally { ImGui.PopStyleVar(); }
+    }
+
+    private void DrawHeading(Vector2 start, float width, float height, float pad, float em)
+    {
+        var draw = ImGui.GetWindowDrawList();
         var query = !string.IsNullOrWhiteSpace(search);
         var title = query ? "搜索结果" : MenuTitle(favorites ? null : page);
         var hint = query ? "按回车打开首项" : favorites ? "常用功能与快捷入口" : page switch
@@ -100,38 +132,70 @@ internal sealed partial class WindowManagerModule
             ToolPage.Maintenance => "运行状态、性能与诊断",
             _ => "功能说明与操作方法",
         };
-        var f = Em;
-        var p = ImGui.GetCursorScreenPos();
-        var width = Math.Max(1, ImGui.GetContentRegionAvail().X);
-        var h = MathF.Ceiling(2.52f * f);
-        var mid = p.Y + .53f * h;
-        var d = ImGui.GetWindowDrawList();
-        ImGui.Dummy(new Vector2(width, h));
-        d.AddLine(Pixel(p), Pixel(p + new Vector2(width, 0)), Line);
-        Label(new(p.X, mid), title, White, width);
-        var dx = ImGui.CalcTextSize(title).X + f * .83f;
-        if (dx + ImGui.CalcTextSize(hint).X + f < width)
+        var end = start + new Vector2(width, height);
+        var text = start + new Vector2(pad + .65f * em, .5f * height);
+        var left = text.X + ImGui.CalcTextSize(title).X + 1.28f * em;
+        var subWidth = ImGui.CalcTextSize(hint).X;
+        var showSub = left + subWidth <= end.X - pad;
+        var patternX = Math.Max(left + (showSub ? subWidth : 0) + em, start.X + width * .55f);
+        draw.PushClipRect(start, end, true);
+        try
         {
-            d.AddCircleFilled(new(p.X + dx, mid), f * .115f, Ice);
-            Label(new(p.X + dx + f * .72f, mid), hint, Muted, width - dx - .72f * f);
-            dx += ImGui.CalcTextSize(hint).X + 2.6f * f;
-        }
-
-        // The cyan linework occupies only unused space to the right of the title.
-        var span = Math.Min(width - dx, 40f * f);
-        if (span < 8f * f) return;
-        Span<Vector2> points = stackalloc Vector2[49];
-        for (var k = 0; k < 8; ++k)
-        {
-            for (var i = 0; i < points.Length; ++i)
+            var tint = UiPaint.Ink(UiPart.Decoration, ToolboxUi.Backdrop((Ice & 0xFFFFFF) | 0x9E000000));
+            draw.AddRectFilledMultiColor(start, end, 0, WithOpacity(tint, .19f), 0, 0);
+            if (end.X - patternX >= 3 * em)
+                DrawContours(new(patternX, start.Y), end, tint);
+            draw.AddRectFilled(new(start.X + pad, text.Y - .5f * em),
+                new(start.X + pad + .17f * em, text.Y + .5f * em), Ice);
+            Label(text, title, White, width - 2 * pad);
+            if (showSub)
             {
-                var t = i / 48f;
-                var wave = .31f * MathF.Sin(t * 11f + k * .19f) + (k - 3.5f) * .14f;
-                points[i] = new(p.X + width - span * (1 - t), mid + wave * f * t);
+                draw.AddCircleFilled(new(left - .62f * em, text.Y), .085f * em, Ice, 8);
+                Label(new(left, text.Y), hint, Muted, end.X - left);
             }
-            d.AddPolyline(ref points[0], points.Length, (k is 0 or 7 ? 0x45000000u : 0x28000000u) |
-                (Ice & 0xffffff), ImDrawFlags.None, 1);
         }
+        finally { draw.PopClipRect(); }
+    }
+
+    private static uint WithOpacity(uint color, float fraction) =>
+        color & 0xffffffu | (uint)MathF.Round((color >> 24) * fraction) << 24;
+
+    private static void DrawContours(Vector2 a, Vector2 b, uint ink)
+    {
+        var draw = ImGui.GetWindowDrawList();
+        var w = b.X - a.X;
+        var h = b.Y - a.Y;
+        var dim = WithOpacity(ink, .39f);
+        Span<Vector2> points = stackalloc Vector2[ContourSamples];
+        for (var row = 0; row < Contours.Length; ++row)
+        {
+            var profile = Contours[row];
+            for (var i = 0; i < ContourSamples; ++i)
+                points[i] = new(a.X + w * i / (ContourSamples - 1), a.Y + profile[i] * h);
+            draw.AddPolyline(ref points[0], ContourSamples, row % 5 == 0 ? ink : dim, ImDrawFlags.None, 1f);
+        }
+        var fade = WithOpacity(UiPaint.Ink(UiPart.Window, ToolboxUi.Backdrop(0xB4060403)), (ink >> 24) / 255f);
+        draw.AddRectFilledMultiColor(a, new(a.X + w * .38f, b.Y), fade, 0, 0, fade);
+    }
+
+    private const int ContourSamples = 65;
+    private static readonly float[][] Contours = CreateContours();
+    private static float[][] CreateContours()
+    {
+        var data = new float[22][];
+        for (var row = 0; row < data.Length; ++row)
+        {
+            var values = data[row] = new float[ContourSamples];
+            var y = (row - 3) / 15f;
+            for (var i = 0; i < values.Length; ++i)
+            {
+                var u = (float)i / (ContourSamples - 1);
+                values[i] = y + .205f * MathF.Sin(u * 7.75f + y - 1f)
+                    + .078f * MathF.Sin(18f * u - y * 2) + .032f * MathF.Cos(41f * u + y * 3.7f)
+                    + .014f * MathF.Sin(59f * u - y);
+            }
+        }
+        return data;
     }
 
     // Session-only trail. Store keys, not draw callbacks, plugin rows or live window references.

@@ -21,7 +21,8 @@ public sealed class Configuration : IPluginConfiguration
     public ShortcutBinding SkipIntroKey { get; set => field = value is { Valid: true } ? value : ShortcutBinding.ShiftKey; } = ShortcutBinding.ShiftKey;
     [Newtonsoft.Json.JsonProperty(ObjectCreationHandling = Newtonsoft.Json.ObjectCreationHandling.Replace, TypeNameHandling = Newtonsoft.Json.TypeNameHandling.None)]
     public ShortcutBinding DockKey { get; set => field = value is { Valid: true } ? value : ShortcutBinding.ShiftKey; } = ShortcutBinding.ShiftKey;
-    internal const int DefaultTransparency = 30;
+    internal const int DefaultTransparency = 5;
+    public Dictionary<string, uint> UiColors { get; set; } = [];
     public int UiTransparency
     {
         get;
@@ -177,6 +178,7 @@ public sealed class Configuration : IPluginConfiguration
         var copy = (Configuration)MemberwiseClone();
         copy.AttackWithoutTarget = AttackWithoutTarget;
         if (legacyFields != null) copy.legacyFields = new Dictionary<string, Newtonsoft.Json.Linq.JToken>(legacyFields);
+        copy.UiColors = new(UiColors ?? []);
         copy.OverviewTools = OverviewTools?.ToArray();
         copy.WorldFavorites = new(WorldFavorites ?? []);
         copy.TravelFavorites = new(TravelFavorites ?? []);
