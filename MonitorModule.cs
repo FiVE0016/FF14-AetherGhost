@@ -54,6 +54,7 @@ public sealed unsafe class MonitorModule : IDisposable
     internal LethalTankGuard? Emergency { get; init; }
     internal PartyAttackWindow? PartyAttacks { get; init; }
     internal SmartEvadeModule? Evade { get; init; }
+    internal MovementCast.MovementCastModule? Casts { get; init; }
     internal RaiseExecution? RaiseGuard { get; init; }
     internal RaiseAnnouncements? Announcements { get; init; }
     internal bool ReceivesActionEffects => hook?.IsEnabled == true;
@@ -214,7 +215,10 @@ public sealed unsafe class MonitorModule : IDisposable
         // Share the existing receiver. Never retain pointers, query game objects
         // or invoke a skill here. Party and action checks run on the framework.
         if (header != null && header->ActionType == ActionTypeAction && !disposed)
+        {
+            Casts?.Effect(casterEntityId, header->ActionId, header->SourceSequence);
             Evade?.Effect(casterEntityId, header->ActionId, header->SourceSequence);
+        }
         if (!disposed && (RaiseGuard != null || Announcements != null) && header != null && effects != null && targetEntityIds != null &&
             header->ActionType == ActionTypeAction && header->NumTargets is > 0 and <= 32 &&
             (header->ActionId == RaiseFlow.Swift || RaiseTargets.IsRaise(header->ActionId)))

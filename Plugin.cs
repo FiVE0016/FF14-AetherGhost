@@ -154,7 +154,8 @@ public sealed partial class Plugin : IDisposable
                 (action, target) => preferences.ManualActions?.AllowAutomatic("Wrath", action, target) != false &&
                     (!preferences.WaitingForCountdown || countdown.AllowsSpell(action, adjusted: true)) &&
                     wrathTankTarget?.AllowFinalWrathAttack(action, target) != false,
-                id => wrathTankTarget?.ExcludeEnemy(id) == true);
+                id => wrathTankTarget?.ExcludeEnemy(id) == true,
+                delayWrathAction: id => movementCast?.ShouldDelayWrathAction(id) == true);
         }
         catch (Exception ex)
         {
@@ -246,6 +247,7 @@ public sealed partial class Plugin : IDisposable
             {
                 Navigation = navigation,
                 Evade = evade,
+                Casts = movementCast,
                 PartyAttacks = sheathedAutomation?.PartyAttacks,
                 ObserveTankDamage = () => wrathTankTarget?.Enabled == true,
                 TankDamage = (caster, enemy) => wrathTankTarget?.ObserveDamage(caster, enemy),

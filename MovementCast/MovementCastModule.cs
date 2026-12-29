@@ -60,6 +60,11 @@ internal sealed class MovementCastModule : IDisposable
         }
     });
 
+    internal void Effect(uint caster, uint action, uint sequence) =>
+        Volatile.Read(ref coordinator)?.Effect(caster, action, sequence);
+
+    internal bool ShouldDelayWrathAction(uint actionId) => coordinator?.ShouldDelayWrathAction(actionId) == true;
+
     internal bool ShouldDelayBossAction(uint actionId) => coordinator?.ShouldDelayBossAction(actionId) == true;
 
     private void Update(IFramework _)
@@ -96,6 +101,7 @@ internal sealed class MovementCastModule : IDisposable
             coordinator = createCoordinator();
             problem = null;
             log.Information("内置移动与咏唱协调的技能接口已就绪。");
+            log.Information("[机制避险优先于吟唱] 开启 {Enabled}，施法判定记录 cast-escape.csv。", EvadeEnabled);
         }
         catch (Exception error)
         {

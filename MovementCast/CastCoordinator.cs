@@ -76,9 +76,10 @@ internal sealed unsafe class CastCoordinator : IDisposable
                     use.Enable();
                     location.Enable();
                     targetGuard.Start();
+                    escape.Open(pi.GetPluginConfigDirectory());
                     framework.Update += Update;
                 }
-                catch { targetGuard.Dispose(); throw; }
+                catch { escape.Dispose(); targetGuard.Dispose(); throw; }
             }
             catch { location.Dispose(); throw; }
         }
@@ -94,6 +95,11 @@ internal sealed unsafe class CastCoordinator : IDisposable
 
     internal bool ShouldDelayBossAction(uint actionId) =>
         ShouldBlock(ActionManager.Instance(), ActionType.Action, actionId, false, "BossMod");
+
+    internal bool ShouldDelayWrathAction(uint actionId) =>
+        ShouldBlock(ActionManager.Instance(), ActionType.Action, actionId, false, "WrathCombo");
+
+    internal void Effect(uint caster, uint action, uint sequence) => escape.Effect(caster, action, sequence);
 
     private void Update(IFramework _)
     {
@@ -120,21 +126,14 @@ internal sealed unsafe class CastCoordinator : IDisposable
             var now = Environment.TickCount64;
             var finite = boss.TryGetCastWindow(out var seconds, out var reborn);
             var pos = p.Position;
-            if (coordinate)
-            {
-                ObserveCast(manager, now);
-                window.Update(now, new Vector2(pos.X, pos.Z), boss.ProviderName != null,
-                    finite ? seconds : float.PositiveInfinity);
-            }
-            else
-            {
-                window.Clear();
-                retries.Clear();
-            }
+            window.Update(now, new Vector2(pos.X, pos.Z), boss.ProviderName != null,
+                finite ? seconds : float.PositiveInfinity);
+            if (coordinate) ObserveCast(manager, now);
+            else retries.Clear();
             if (!evade || condition[ConditionFlag.Mounted] || condition[ConditionFlag.OccupiedInCutSceneEvent] ||
                 condition[ConditionFlag.WatchingCutscene] || condition[ConditionFlag.WatchingCutscene78])
-                escape.Reset();
-            else if (escape.Update(manager, reborn, playerId, pos, now))
+                escape.Reset(evade ? "坐骑或过场" : "选项已关闭");
+            else if (escape.Update(manager, reborn ?? boss.NavigationOwner(), p, territory, now, window.Moving(now)))
                 retries.ForgetCurrentCast();
         }
         catch (Exception ex) { Reset(); ReportError(ex); }
@@ -160,18 +159,19 @@ internal sealed unsafe class CastCoordinator : IDisposable
         try
         {
             var now = Environment.TickCount64;
-            if (!sampling || type != ActionType.Action || !framework.IsInFrameworkUpdateThread) return false;
+            if (!sampling || type != ActionType.Action || !framework.IsInFrameworkUpdateThread || client.IsPvP) return false;
             var coordinate = enabled();
             var risk = evadeEnabled() && escape.HasDanger(now);
             if (coordinate) ObserveCast(manager, now);
             if (!risk && (!coordinate || !window.HasRestriction(now) && now >= retries.LatestHoldUntil)) return false;
-            var source = confirmedSource ?? targetGuard.IdentifySource();
+            var source = confirmedSource ?? AutomaticCaller();
             if (source == null) return false;
             int ms = CastTiming.GetMilliseconds(manager, type, id, adjust);
             if (ms <= 0) return false;
             var reason = risk && escape.Blocks(now, ms, id) ? "机制避险，暂缓重新吟唱" :
                 coordinate ? window.BlockReason(now, ms) ?? (retries.Blocks(source, now) ? "自动读条连续提前结束" : null) : null;
             if (reason == null) return false;
+            if (evadeEnabled()) escape.Deferred(now, id, ms, source, reason);
             blocked++;
             last = $"{source} · 技能 {id} · {ms} ms · {reason}";
             if (now >= nextLog)
@@ -210,7 +210,8 @@ internal sealed unsafe class CastCoordinator : IDisposable
             if (manual?.ShouldSkipInput(type, id, target, mode, out opened) == true ||
                 targetGuard.ShouldPauseAutomaticAction(type, id) || !targetGuard.TryRoute(self, type, id, ref target) ||
                 cliffGuard?.BlockDash(self, type, id, target, null, executing: false) == true ||
-                (mode == ActionManager.UseActionMode.None && ShouldBlock(self, type, id, true)))
+                (mode == ActionManager.UseActionMode.None && !RaiseExecution.FixedTarget(id, target) &&
+                 ShouldBlock(self, type, id, true)))
             {
                 if (area != null) *area = false;
                 return false;
@@ -218,6 +219,12 @@ internal sealed unsafe class CastCoordinator : IDisposable
             return use.Original(self, type, id, target, extra, mode, combo, area);
         }
         finally { if (opened) manual!.EndInput(); }
+    }
+
+    private string? AutomaticCaller()
+    {
+        if (manual?.InsideSlot == true) return null;
+        return RaiseWrath.InRotation ? "WrathCombo" : targetGuard.IdentifySource();
     }
 
     private bool UseAtLocation(ActionManager* self, ActionType type, uint id, ulong target,
@@ -236,15 +243,32 @@ internal sealed unsafe class CastCoordinator : IDisposable
         }
         if (targetGuard.ShouldPauseAutomaticAction(type, id) || !targetGuard.TryRoute(self, type, id, ref target, pos) ||
             cliffGuard?.BlockDash(self, type, id, target, pos, executing: true) == true ||
-            ShouldBlock(self, type, id, false)) return false;
-        var watch = enabled() && sampling && type == ActionType.Action && framework.IsInFrameworkUpdateThread && self != null;
+            (!RaiseExecution.FixedTarget(id, target) && ShouldBlock(self, type, id, false))) return false;
+        var watch = sampling && type == ActionType.Action && framework.IsInFrameworkUpdateThread && self != null;
         var sequence = watch ? self->LastUsedActionSequence : (ushort)0;
+        var track = false;
+        (int Client, int Native) times = (-1, -1);
+        try
+        {
+            track = watch && evadeEnabled() && escape.OrdinaryCast(id);
+            if (track) times = DailyTiming.SampleCast(id);
+        }
+        catch (Exception ex) { ReportError(ex); }
+        var sentAt = Environment.TickCount64;
         var result = location.Original(self, type, id, target, pos, extra, flags);
         try
         {
-            if (watch && result && self->LastUsedActionSequence != sequence && self->CastActionId == id &&
-                self->CastTimeTotal - self->CastTimeElapsed >= 0.8f && targetGuard.IdentifySource() is { } source)
-                retries.Start(source, id, self->LastUsedActionSequence, Environment.TickCount64, (int)(self->CastTimeTotal * 1000));
+            // Only a changed request sequence establishes a real submission.
+            // A queue entry or a positive return value alone is insufficient.
+            if (watch && self->LastUsedActionSequence != sequence)
+            {
+                var source = RaiseExecution.FixedTarget(id, target) ? "复活协调" : AutomaticCaller();
+                if (track)
+                    escape.Submitted(id, self->LastUsedActionSequence, sentAt, source ?? "手动或未分类", times.Client, times.Native);
+                if (enabled() && result && self->CastActionId == id &&
+                    self->CastTimeTotal - self->CastTimeElapsed >= 0.8f && source is not (null or "复活协调"))
+                    retries.Start(source, id, self->LastUsedActionSequence, sentAt, (int)(self->CastTimeTotal * 1000));
+            }
         }
         catch (Exception ex) { ReportError(ex); }
         return result;
@@ -275,6 +299,7 @@ internal sealed unsafe class CastCoordinator : IDisposable
     public void Dispose()
     {
         framework.Update -= Update;
+        escape.Dispose();
         try { targetGuard.Dispose(); }
         finally
         {

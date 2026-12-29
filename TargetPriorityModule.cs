@@ -71,7 +71,8 @@ internal sealed class TargetPriorityModule : IDisposable
         Func<WrathIpcAvailability> wrathIpcAvailability,
         Func<bool>? combatAssistanceEnabled = null, Func<ulong, IEnumerable<ulong>, bool>? pauseForInvincibility = null,
         Func<uint, ulong, IEnumerable<ulong>, ulong>? routeAutomaticAttack = null,
-        Func<uint, ulong, bool>? allowFinalWrathAttack = null, Func<ulong, bool>? excludeEnemy = null)
+        Func<uint, ulong, bool>? allowFinalWrathAttack = null, Func<ulong, bool>? excludeEnemy = null,
+        Func<uint, bool>? delayWrathAction = null)
     {
         this.daily = daily;
         this.preferences = preferences;
@@ -100,7 +101,10 @@ internal sealed class TargetPriorityModule : IDisposable
         log.Information("[目标选择] 手动目标优先 {Manual}，不选中目标时自动攻击 {Empty}，队友支援 {Support}。",
             enabled, AttackWithoutTarget, PartySupportPriority);
         autoAttack = new(preferences, framework, client, condition, objects, targets, data, log, WriteTarget, () => preferences.ManualActions?.Holding == true || automationPaused());
-        wrathAction = new WrathActionTargetAdapter(pi, log, allowFinalWrathAttack) { RotationRequested = RotationAccepted, Manual = preferences.ManualActions };
+        wrathAction = new WrathActionTargetAdapter(pi, log, allowFinalWrathAttack)
+        {
+            RotationRequested = RotationAccepted, Manual = preferences.ManualActions, DelayAutomaticCast = delayWrathAction,
+        };
         dutyActions = new AutoDutyTargetPriorityAdapter(pi, log, client, objects, Capturing, TryUseRequiredRouteAction);
         actionGuardReady = pi.GetIpcSubscriber<bool>("MovementCastCoordinator.ManualTargetGuard.RoutingReady");
         lifestreamBusy = pi.GetIpcSubscriber<bool>("Lifestream.IsBusy");
@@ -610,7 +614,7 @@ internal sealed class TargetPriorityModule : IDisposable
 
     private string? RefreshWrathAction(bool manualRoute)
     {
-        if (gameReady && (manualRoute || preferences.Current.ManualActionPriority || preferences.Current.WaitForFirstCountdown || combatAssistanceEnabled?.Invoke() == true ||
+        if (gameReady && (manualRoute || castCoordinationEnabled() || preferences.Current.ManualActionPriority || preferences.Current.WaitForFirstCountdown || combatAssistanceEnabled?.Invoke() == true ||
             autoAttack.Enabled || preferences.Current.MaintainCombatRange))
             return wrathAction.Hold(manualRoute);
         wrathAction.Release();

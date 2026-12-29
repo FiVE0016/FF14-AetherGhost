@@ -28,6 +28,7 @@ internal sealed unsafe class WrathActionTargetAdapter(IDalamudPluginInterface pi
     private static readonly MethodInfo UseActionInvoke = typeof(ActionManager.Delegates.UseAction).GetMethod("Invoke")!;
     private static WrathActionTargetAdapter? active;
     internal ManualActionPriority? Manual { get; init; }
+    internal Func<uint, bool>? DelayAutomaticCast { get; init; }
 
     private readonly ICallGateSubscriber<uint, ulong, bool, Vector3, ulong> route =
         pi.GetIpcSubscriber<uint, ulong, bool, Vector3, ulong>("MovementCastCoordinator.ManualTargetGuard.RouteKnownAction");
@@ -176,8 +177,15 @@ internal sealed unsafe class WrathActionTargetAdapter(IDalamudPluginInterface pi
         {
             try
             {
+                var verifiedCaller = IsAutomaticWrathCall(patch.Assembly);
+                if (ShouldDelayCast(adapter.DelayAutomaticCast, verifiedCaller, adapter.Manual?.InsideSlot == true,
+                    mode, adjustedId, targetId))
+                {
+                    if (areaTargeted != null) *areaTargeted = false;
+                    return false;
+                }
                 var useRoute = adapter.useManualRoute && adapter.route.HasFunction;
-                if ((useRoute || adapter.finalAttack != null) && IsAutomaticWrathCall(patch.Assembly))
+                if ((useRoute || adapter.finalAttack != null) && verifiedCaller)
                 {
                     var routed = useRoute ? adapter.route.InvokeFunc(adjustedId, targetId, false, default) : targetId;
                     if (routed == ulong.MaxValue || adapter.finalAttack?.Invoke(adjustedId, routed) == false)
@@ -205,6 +213,15 @@ internal sealed unsafe class WrathActionTargetAdapter(IDalamudPluginInterface pi
         }
         return accepted;
     }
+
+    // Wrath can pass the original hotbar ID to UseAction. Check its resolved
+    // replacement before a queue can erase the automatic caller. Patched Run
+    // frames may lack a declaring type, but the scoped marker survives.
+    private static bool ShouldDelayCast(Func<uint, bool>? delay, bool verifiedCaller, bool insideSlot,
+        ActionManager.UseActionMode mode, uint adjustedId, ulong targetId) =>
+        delay != null && mode == ActionManager.UseActionMode.None && !insideSlot &&
+        (RaiseWrath.InRotation || verifiedCaller) && adjustedId is > 0 and < 1_000_000 &&
+        !RaiseExecution.FixedTarget(adjustedId, targetId) && delay(adjustedId);
 
     private static bool IsAutomaticWrathCall(Assembly provider)
     {

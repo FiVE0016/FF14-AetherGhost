@@ -47,7 +47,7 @@ internal sealed class CastWindow
     }
 
     private bool IsFresh(long now) => sampled != long.MinValue && now >= sampled && now - sampled <= MaxSampleAgeMs;
-    private bool Moving(long now) => lastMotion != long.MinValue && now - lastMotion < SettleMs;
+    internal bool Moving(long now) => lastMotion != long.MinValue && now - lastMotion < SettleMs;
     internal bool HasRestriction(long now) => IsFresh(now) && (Moving(now) || float.IsFinite(budget));
     internal string? BlockReason(long now, int milliseconds)
     {

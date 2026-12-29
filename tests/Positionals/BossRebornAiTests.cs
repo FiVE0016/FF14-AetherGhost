@@ -9,6 +9,7 @@ internal static class BossRebornAiTests
     private const BindingFlags Static = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
     private const BindingFlags Instance = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
     private delegate bool CastDanger(Assembly assembly, ulong playerId, Vector3 position, out float seconds);
+    private delegate bool CastReport(Assembly assembly, ulong playerId, Vector3 position, out float seconds, out string reason);
 
     internal static void Run(Assembly boss, Assembly toolkit, Action<bool, string> check)
     {
@@ -342,6 +343,7 @@ internal static class BossRebornAiTests
         void CheckCastDanger()
         {
             var read = K("EvadeNavigation").GetMethod("TryCastDanger", Static)!.CreateDelegate<CastDanger>();
+            var report = K("EvadeNavigation").GetMethod("ReadCastDanger", Static)!.CreateDelegate<CastReport>();
             var now = DateTime.UnixEpoch.AddDays(1);
             var origin = new Vector3(2, 0, -3);
             var step = new Vector3(6, 0, 0);
@@ -385,7 +387,9 @@ internal static class BossRebornAiTests
                 try
                 {
                     Set(owner, key, value);
-                    check(!Danger(out _), "BMR cast danger rejects " + reason);
+                    check(!report(boss, playerId, origin, out var seconds, out var status) && seconds == 0 &&
+                        status.Length > 0 && !status.Any(char.IsDigit) && !status.Contains(',') && !status.Contains('，') &&
+                        status != "BMR 避险数据读取异常", "BMR cast danger rejects " + reason);
                 }
                 finally { Set(owner, key, previous); }
             }
@@ -402,6 +406,19 @@ internal static class BossRebornAiTests
             var initial = zones.Cast<object>().ToArray();
             check(Danger(out var seconds) && seconds == slack && Read(hints, "_forcedMovement") == null,
                 "a cast may suppress the movement vector; path leeway already includes travel time");
+            check(report(boss, playerId, origin, out seconds, out var status) && seconds == slack &&
+                status == "脚下危险且避险路线有效", "a real path has an explanation without an issued movement vector");
+            check(!report(boss, playerId, origin + step, out seconds, out status) && seconds == 0 &&
+                status == "本人不在 BMR 危险区", "a distant hazard is distinct from an inactive bridge");
+            Reject(controller, "NaviLeewaySeconds", 0f, "a controller and planner from different frames");
+            Reject(client, "MoveSpeed", float.NaN, "invalid walking speed");
+            AddZone(origin, now.AddMilliseconds(1266));
+            check(report(boss, playerId, origin, out seconds, out status) && seconds == .25f,
+                "a newly added local hazard shortens the async route budget using Reborn's one-second cushion");
+            zones.RemoveAt(zones.Count - 1);
+            AddZone(origin, now.AddMilliseconds(900));
+            check(Danger(out seconds) && seconds == 0, "the newest local deadline can require immediate departure");
+            zones.RemoveAt(zones.Count - 1);
             Set(hints, "_forcedMovementSource", Enum.Parse(Field(hints, "_forcedMovementSource").FieldType, "Automovement"));
             Set(hints, "_forcedMovement", step);
             Reject(hints, "_forcedMovement", -step, "a movement override in the opposite direction");
@@ -444,6 +461,23 @@ internal static class BossRebornAiTests
             check(!Danger(out _), "an invalid timing sample must never interrupt a cast");
             Plan(end, 0);
             check(Danger(out seconds) && seconds == 0, "immediate departure has a valid zero-second budget");
+            // Simulate low-rate Draw updates without sleeping or changing the
+            // process clock. A frozen sample must not regain authority by age.
+            var cache = K("EvadeNavigation").GetField("Bridges", Static)!.GetValue(null)!;
+            object?[] args = [boss, null];
+            check(cache.GetType().GetMethod("TryGetValue", Instance)!.Invoke(cache, args) is true,
+                "the current BMR instance owns its frame history");
+            var bridge = args[1]!;
+            Set(bridge, "lastFrameAt", Environment.TickCount64 - 400);
+            check(!report(boss, playerId, origin, out seconds, out status) && status == "等待 BMR 更新战斗帧",
+                "a frozen path cannot interrupt even at zero leeway");
+            Set(world, "Frame", Activator.CreateInstance(B("FrameState"), [now.AddMilliseconds(416), 0UL, 3u, .4f, .4f, 1f]));
+            check(report(boss, playerId, origin, out seconds, out status) && seconds == 0,
+                "fresh Reborn draw remains usable when both clocks advance at a reduced frame rate");
+            Set(bridge, "lastFrameAt", Environment.TickCount64 - 900);
+            Set(world, "Frame", Activator.CreateInstance(B("FrameState"), [now.AddMilliseconds(432), 0UL, 4u, .016f, .016f, 1f]));
+            check(!report(boss, playerId, origin, out seconds, out status) && status == "等待 BMR 更新战斗帧",
+                "a stale world clock and a long sampling gap require another frame");
         }
     }
 }

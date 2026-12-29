@@ -55,6 +55,25 @@ internal sealed class BossMovement
         return owner?.GetName().Name == BossProvider.Reborn && BossProvider.IsLoaded(plugins, owner);
     }
 
+    // Walking evidence does not require all four optional cast-budget IPCs.
+    // Only accept one currently loaded owner, never combine delegates across reloads.
+    internal Assembly? NavigationOwner()
+    {
+        try
+        {
+            Assembly? owner = null;
+            foreach (var source in rebornChannels)
+            {
+                if (source == null || function?.GetValue(source) is not Delegate target) continue;
+                var assembly = target.Method.Module.Assembly;
+                if (assembly.GetName().Name != BossProvider.Reborn || owner != null && owner != assembly) return null;
+                owner = assembly;
+            }
+            return owner != null && BossProvider.IsLoaded(plugins, owner) ? owner : null;
+        }
+        catch (Exception) { return null; }
+    }
+
     public bool TryGetCastWindow(out float seconds, out Assembly? reborn)
     {
         reborn = null;

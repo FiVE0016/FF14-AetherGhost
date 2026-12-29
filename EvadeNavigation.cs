@@ -24,11 +24,22 @@ internal static class EvadeNavigation
         catch (Exception) { return false; }
     }
 
-    internal static bool TryCastDanger(Assembly assembly, ulong playerId, Vector3 position, out float seconds)
+    internal static bool TryCastDanger(Assembly assembly, ulong playerId, Vector3 position, out float seconds) =>
+        ReadCastDanger(assembly, playerId, position, out seconds, out _);
+
+    internal static bool ReadCastDanger(Assembly assembly, ulong playerId, Vector3 position,
+        out float seconds, out string reason)
     {
         seconds = 0;
-        try { return Bridges.GetValue(assembly, static a => new(a)).CastDanger(playerId, position, out seconds); }
-        catch (Exception) { return false; }
+        try
+        {
+            var refusal = Bridges.GetValue(assembly, static a => new(a)).CastDanger(playerId, position, out seconds);
+            reason = refusal ?? "脚下危险且避险路线有效";
+            return refusal == null;
+        }
+        catch (NotSupportedException) { reason = "BMR 版本不匹配"; }
+        catch (Exception) { reason = "BMR 避险数据读取异常"; }
+        return false;
     }
 
     internal static bool CastLocksMovement(Assembly assembly)
@@ -88,7 +99,7 @@ internal static class EvadeNavigation
         private readonly FieldInfo instance, config, master, controller, world, hints, behaviour,
             forbid, following, zones, directions, noDash, special, wantJump, spin, source, movement,
             forcedPoint, goals, party, client, flying, speed, identity, pos, knock, mount, cast,
-            inCombat, dead, target, decision, destination, leeway, timeToGoal, ready, map, mapCenter,
+            inCombat, dead, target, targetLeeway, decision, destination, leeway, timeToGoal, ready, map, mapCenter,
             bounds, obstacles, mapWidth, mapHeight, cells, mapResolution, x, z, modeItem, presetMovement,
             interact, teleporters, amex, manual, manualEntries, automatic, autoAction, raw;
         private readonly MethodInfo player;
@@ -163,6 +174,7 @@ internal static class EvadeNavigation
             inCombat = Field(actor, "InCombat");
 
             target = Field(controller.FieldType, "NaviTargetPos");
+            targetLeeway = Field(controller.FieldType, "NaviLeewaySeconds");
             presetMovement = Field(behaviour.FieldType, "_presetMovement");
             presetDestination = presetMovement.FieldType.GetProperty("Destination")!;
             var goalType = Nullable.GetUnderlyingType(presetDestination.PropertyType)!;
@@ -185,15 +197,19 @@ internal static class EvadeNavigation
                 B("ShapeDistance"), B("WPos"), B("WDir"), bounds.FieldType, map.FieldType))!;
         }
 
-        internal bool Active(out object ai, out object beh)
+        internal bool Active(out object ai, out object beh) => InactiveReason(out ai, out beh) == null;
+
+        private string? InactiveReason(out object ai, out object beh)
         {
             ai = instance.GetValue(null)!;
             beh = ai != null ? behaviour.GetValue(ai)! : null!;
-            if (beh == null || master.GetValue(ai) is not 0 || config.GetValue(null) is not { } cfg ||
-                forbid.GetValue(cfg) is not false || following.GetValue(cfg) is not false ||
-                !full.Equals(effectiveMode.GetValue(cfg))) return false;
+            if (beh == null) return "BMR 自动移动未启动";
+            if (config.GetValue(null) is not { } cfg) return "BMR 设置未就绪";
+            if (forbid.GetValue(cfg) is not false) return "BMR 移动已暂停";
+            if (master.GetValue(ai) is not 0 || following.GetValue(cfg) is not false) return "BMR 未跟随自己";
+            if (!full.Equals(effectiveMode.GetValue(cfg))) return "BMR 未启用完整移动";
             var requested = presetDestination.GetValue(presetMovement.GetValue(beh));
-            return !disabled.Equals(requested) && !explicitGoal.Equals(requested);
+            return disabled.Equals(requested) || explicitGoal.Equals(requested) ? "BMR 预设限制移动" : null;
         }
 
         private Vector2 Point(object value) => new((float)x.GetValue(value)!, (float)z.GetValue(value)!);
@@ -221,51 +237,75 @@ internal static class EvadeNavigation
         // While a cast locks movement the controller can already have a valid
         // route even though no movement vector has been sent. Do not use the
         // dash eligibility checks (including the no-cast rule) for walking.
-        internal bool CastDanger(ulong playerId, Vector3 position, out float seconds)
+        internal string? CastDanger(ulong playerId, Vector3 position, out float seconds)
         {
             seconds = 0;
-            if (!Active(out var ai, out var beh)) return false;
+            if (InactiveReason(out var ai, out var beh) is { } inactive) return inactive;
             var ws = world.GetValue(ai)!;
-            if (currentTime.GetValue(ws) is not DateTime now || now == default) return false;
+            if (ws == null || currentTime.GetValue(ws) is not DateTime now || now == default)
+                return "BMR 战斗时间未就绪";
             var tick = Environment.TickCount64;
             if (now != lastFrame)
             {
-                clockAdvancing = lastFrame != default && now > lastFrame && tick - lastFrameAt <= 200;
+                // Reborn updates on Draw. At low FPS a new draw can arrive
+                // more than 200 ms after the last one. Accept a matching pair
+                // of advancing clocks but never extend a frozen sample's age.
+                var interval = tick - lastFrameAt;
+                var delta = (now - lastFrame).TotalMilliseconds;
+                clockAdvancing = lastFrame != default && delta is > 0 and <= 1000 &&
+                    interval is >= 0 and <= 1000 && Math.Abs(delta - interval) <= 200;
                 lastFrame = now;
                 lastFrameAt = tick;
             }
-            if (!clockAdvancing || tick - lastFrameAt > 200) return false;
+            if (!clockAdvancing || tick - lastFrameAt > 200) return "等待 BMR 更新战斗帧";
 
             var h = hints.GetValue(ai)!;
             var src = new Vector2(position.X, position.Z);
-            if (zones.GetValue(h) is not IList { Count: > 0 } hazards || !Finite(src) ||
-                !checks.Danger(hazards, src, now, out var due) ||
-                !normal.Equals(modeItem.GetValue(special.GetValue(h))) || wantJump.GetValue(h) is not false ||
-                spin.GetValue(h) != null || forcedPoint.GetValue(h) != null || interact.GetValue(h) != null ||
-                teleporters.GetValue(h) is not IList { Count: 0 } ||
-                target.GetValue(controller.GetValue(ai)) is not { } end) return false;
+            if (!Finite(src) || !float.IsFinite(position.Y)) return "角色位置无效";
+            if (h == null || zones.GetValue(h) is not IList { Count: > 0 } hazards) return "BMR 未报告危险区";
+            if (!checks.Danger(hazards, src, now, out var due)) return "本人不在 BMR 危险区";
+            if (!normal.Equals(modeItem.GetValue(special.GetValue(h))) ||
+                wantJump.GetValue(h) is not false || spin.GetValue(h) != null) return "BMR 正在处理特殊机制";
+            if (forcedPoint.GetValue(h) != null || interact.GetValue(h) != null ||
+                teleporters.GetValue(h) is not IList { Count: 0 }) return "BMR 有指定移动或交互";
 
             var actor = player.Invoke(party.GetValue(ws), null);
-            if (actor == null || playerId == 0 || identity.GetValue(actor) is not ulong id || id != playerId ||
-                pos.GetValue(actor) is not Vector4 p || dead.GetValue(actor) is not false ||
+            if (actor == null || playerId == 0 || identity.GetValue(actor) is not ulong id || id != playerId)
+                return "BMR 玩家身份未同步";
+            if (dead.GetValue(actor) is not false ||
                 inCombat.GetValue(actor) is not true || knock.GetValue(actor) is not IList { Count: 0 } ||
-                mount.GetValue(actor) is not 0u || !(MathF.Abs(position.Y - p.Y) <= .75f)) return false;
+                mount.GetValue(actor) is not 0u) return "BMR 角色状态不适合走位";
+            if (pos.GetValue(actor) is not Vector4 p || !(MathF.Abs(position.Y - p.Y) <= .75f) ||
+                !(Vector2.DistanceSquared(src, new(p.X, p.Z)) <= 1.44f)) return "BMR 角色位置未同步";
             var state = client.GetValue(ws);
+            if (state == null || flying.GetValue(state) is not false ||
+                speed.GetValue(state) is not float speedNow || !(speedNow is > 0 and <= 30))
+                return "BMR 步行速度无效";
+            if (controller.GetValue(ai) is not { } ctrl || target.GetValue(ctrl) is not { } end)
+                return "BMR 尚无步行目标";
             var nav = decision.GetValue(beh);
             var dest = Point(end);
             var old = new Vector2(p.X, p.Z);
-            if (!Finite(dest) || !(Vector2.DistanceSquared(src, old) <= 1.44f) ||
-                Vector2.DistanceSquared(src, dest) <= .001f || Vector2.DistanceSquared(old, dest) <= .001f ||
-                destination.GetValue(nav) is not { } planned || Point(planned) != dest ||
-                flying.GetValue(state) is not false || speed.GetValue(state) is not float speedNow ||
-                !(speedNow is > 0 and <= 30) || timeToGoal.GetValue(nav) is not float walk ||
-                !(walk is > 0 and < 60) || leeway.GetValue(nav) is not float slack || !(slack is >= 0 and < 60))
-                return false;
+            if (!Finite(dest) || Vector2.DistanceSquared(src, dest) <= .001f ||
+                Vector2.DistanceSquared(old, dest) <= .001f) return "BMR 无有效步行距离";
+            if (destination.GetValue(nav) is not { } planned || Point(planned) != dest)
+                return "BMR 步行目标未同步";
+            if (timeToGoal.GetValue(nav) is not float walk || !(walk is > 0 and < 60))
+                return "BMR 步行时间无效";
+            if (leeway.GetValue(nav) is not float slack || !(slack is >= 0 and < 60))
+                return "BMR 无有效避险时限";
+            if (targetLeeway.GetValue(ctrl) is not float published || published != slack)
+                return "BMR 避险时限未同步";
+            // The controller publishes the waypoint and budget even when
+            // casting suppresses its vector. Only veto a conflicting command.
             if (movement.GetValue(h) is Vector3 move && (!automovement.Equals(source.GetValue(h)) ||
-                !(Vector2.DistanceSquared(dest, old + new Vector2(move.X, move.Z)) < .01f))) return false;
-            // Leeway already accounts for walking time and BMR's safety margin.
-            seconds = due > 0 ? Math.Min(due, slack) : slack;
-            return true;
+                !(Vector2.DistanceSquared(dest, old + new Vector2(move.X, move.Z)) < .01f)))
+                return "BMR 移动指令与路线冲突";
+            // The async path may predate the current hazard list. Its leeway
+            // already includes walking. Clamp to the latest local deadline
+            // with the same 1 s cushion as NavigationDecision.ActivationToG.
+            seconds = due > 0 ? Math.Min(Math.Max(0, due - 1f), slack) : slack;
+            return null;
         }
 
         internal string Read(ulong playerId, Vector3 position, bool allowReturn, out Frame frame)
