@@ -12,6 +12,17 @@ void Check(bool ok, string name)
 }
 
 RangeEvidenceTests.Run(Check);
+Check(NorthTiming.CanWait(1.15f, 0.05f) && NorthTiming.CanWait(1.25f, 0), "time to finish moving");
+Check(!NorthTiming.CanWait(0.85f, 0) && !NorthTiming.CanWait(1f, 0.20f), "preserve last weave opportunity");
+Check(!NorthTiming.CanWait(float.NaN, 0) && !NorthTiming.CanWait(1.26f, 0) &&
+      !NorthTiming.CanWait(1f, -0.2f), "unknown timing never defers True North");
+var reservation = new DeferredNorth(11, 12, 13, 10_000, true, false, 0);
+Check(reservation.Matches(11, 12, 13, 19_000), "same Vicewinder sequence can cover both coils");
+Check(!reservation.Matches(11, 12, 13, 20_001) && !reservation.Matches(11, 12, 13, 9_999),
+      "expired or invalid sequence cannot request True North");
+Check(!reservation.Matches(21, 12, 13, 12_000) && !reservation.Matches(11, 21, 13, 12_000) &&
+      !reservation.Matches(11, 12, 21, 12_000) && !default(DeferredNorth).Matches(0, 0, 0, 0),
+      "never transfer a deferred True North to another player, map or target");
 NextStrikeTests.Run(Check);
 CombatRangeTests.Run(Check);
 uint[] jobs = [20, 22, 30, 34, 39, 41];

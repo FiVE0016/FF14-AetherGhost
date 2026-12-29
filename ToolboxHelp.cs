@@ -335,7 +335,7 @@ internal static partial class ToolboxHelp
         "分别选择需要协调身位的近战职业。",
         [
             "默认勾选武僧、龙骑士、忍者、武士、钐镰客和蝰蛇剑士。取消勾选某个职业后，使用该职业时暂停调整。",
-            "职业选择只影响工具箱的身位协调。各职业的循环和真北设置仍由 WrathCombo 管理。",
+            "勾选的职业会优先走位，再由 WrathCombo 判断真北。蝰蛇能走位时推迟强碎灵蛇前的真北，在盘蛇前按实际侧背复核。手动真北和固定起手不变。",
         ]);
 
     internal static readonly HelpTopic SmartEvade = new(

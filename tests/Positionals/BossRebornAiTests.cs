@@ -124,6 +124,19 @@ internal static class BossRebornAiTests
         var submitted = (string)goalType.GetField("Submitted", Static)!.GetRawConstantValue()!;
         bool Apply(bool solo = false) => Equals(goalType.GetMethod("Apply", Instance)!.Invoke(goal, [manager,
             playerId, enemyId, Enum.Parse(K("MeleeSide"), "Rear"), .5f, false, solo]), submitted);
+        var probe = goalType.GetMethod("CanPrepareDirectional", Instance)!;
+        void Probe(bool expected, string label, bool solo = false, bool confirmed = true)
+        {
+            var selected = Read(player, "TargetID");
+            var forced = Read(hints, "_forcedTarget");
+            var prior = Read(hints, "RecommendedPositional");
+            var before = goals.Cast<object>().ToArray();
+            var result = probe.Invoke(goal, [manager, playerId, enemyId, false, solo, confirmed]);
+            check(Equals(result, expected) && Equals(selected, Read(player, "TargetID")) &&
+                ReferenceEquals(forced, Read(hints, "_forcedTarget")) && Equals(prior, Read(hints, "RecommendedPositional")) &&
+                ReferenceEquals(goals, Read(hints, "GoalZones")) && before.SequenceEqual(goals.Cast<object>()),
+                "BMR read-only True North probe: " + label);
+        }
         bool Area(int kind) => Equals(goalType.GetMethod("ApplyArea", Instance)!.Invoke(goal, [manager, playerId,
             enemyId, false, 2, 3f, kind, 5f, kind == 3 ? 45f : 1f, (Func<ulong, bool>)(_ => true)]), submitted);
         bool Keep(float radius = 2.6f) => Equals(goalType.GetMethod("ApplyRange", Instance)!.Invoke(goal,
@@ -133,13 +146,16 @@ internal static class BossRebornAiTests
         {
             aiInstance.SetValue(null, ai);
             check(!aiControlsMovement(), "BMR idle allows combat approach");
+            Probe(false, "inactive AI");
             check(!Apply() && !Keep(), "BMR inactive AI does not accept goals");
             Set(ai, "Beh", Blank("AI.AIBehaviour"));
             check(aiControlsMovement(), "BMR following prevents competing combat approach");
             Set(config, "ForbidMovement", true);
+            Probe(false, "paused movement");
             check(!Apply(), "BMR respects movement pause");
             Set(config, "ForbidMovement", false);
             Set(hints, "_forcedMovement", Vector3.UnitX);
+            Probe(false, "forced movement");
             check(!Apply() && !Keep(), "BMR respects forced movement");
             Set(hints, "_forcedMovement", null);
             Set(config, "FollowTarget", false);
@@ -152,6 +168,7 @@ internal static class BossRebornAiTests
                     [circle, DateTime.MaxValue, 0UL]));
             }
             Circle(0, 4);
+            Probe(false, "standing in danger");
             check(!Keep() && !Apply() && goals.Count == 0 && forbidden.Count == 1,
                 "BMR danger underneath suppresses both range and positionals even before detonation");
             forbidden.Clear();
@@ -159,6 +176,7 @@ internal static class BossRebornAiTests
             check(!Keep() && !Apply() && goals.Count == 0, "BMR standing at unsafe grid edge yields");
             forbidden.Clear();
             Circle(15, 4);
+            Probe(true, "distant hazards permit preparation without a submitted goal");
             check(Keep(5.5f) && Score(6.49f, 0) > 0 && Score(6.51f, 0) == 0,
                 "BMR distant danger preserves dynamic six-metre reach with target hitbox");
             forbidden.Clear();
@@ -169,21 +187,27 @@ internal static class BossRebornAiTests
             check(Keep(24.5f) && Score(25.49f, 0) > 0 && Score(25.51f, 0) == 0, "BMR ranged buffer");
             goals.Clear();
             Set(config, "FollowTarget", true);
+            Probe(false, "native target following");
             check(!Keep(), "BMR active native follow yields");
             Set(config, "FollowTarget", false);
             Set(ai, "MasterSlot", 2);
+            Probe(false, "party member following");
             check(!Keep(), "BMR does not interrupt explicit party following");
             Set(ai, "MasterSlot", 0);
             Set(player, "TargetID", playerId + 1);
+            Probe(false, "different selected target");
             check(!Keep(), "BMR does not chase a previous target");
             Set(player, "TargetID", enemyId);
             Set(enemy, "IsAlly", true);
             check(!Keep(), "BMR ally is never a range goal");
             Set(enemy, "IsAlly", false);
             Set(enemy, "InCombat", false);
+            Probe(false, "unengaged enemy");
             check(!Keep(), "BMR unengaged enemy is never a range goal");
             Set(enemy, "InCombat", true);
+            Probe(true, "selected enemy before a directional preference");
             check(Apply() && goals.Count == 1 && Score(0, -3) > Score(3, 0) && !Apply(), "BMR native rear score and goal ownership");
+            Probe(false, "existing directional goal preserved");
             goals.Clear();
             var preset = Activator.CreateInstance(B("Autorotation.Preset"), ["Movement Only"])!;
             var tracks = (IList)Read(preset, "Modules")!;
@@ -191,6 +215,7 @@ internal static class BossRebornAiTests
                 tracks.Add(Activator.CreateInstance(B("Autorotation.Preset+ModuleSettings"),
                     [B("Autorotation.MiscAI." + track), null, null])!);
             Set(ai, "<Preset>k__BackingField", preset);
+            Probe(true, "empty movement preset");
             check(Apply(), "BMR shipped Movement Only placeholders are compatible");
             goals.Clear();
             foreach (var item in tracks)
@@ -198,11 +223,13 @@ internal static class BossRebornAiTests
             {
                 var choices = (IList)Read(item!, field)!;
                 choices.Add(Blank("Autorotation.Preset+ModuleSetting"));
+                Probe(false, "configured " + field + " track");
                 check(!Apply() && goals.Count == 0, "BMR yields to a configured " + field + " track");
                 choices.Clear();
             }
             Set(ai, "<Preset>k__BackingField", null);
             Set(player, "TargetID", 0UL);
+            Probe(true, "permitted virtual target", solo: true);
             check(Equals(goalType.GetMethod("SoloCandidate", Instance)!.Invoke(goal, [manager]), enemyId) && Apply(true) &&
                 Equals(Read(player, "TargetID"), 0UL), "BMR virtual solo target avoids changing selection");
             goals.Clear();
@@ -211,12 +238,19 @@ internal static class BossRebornAiTests
                 Equals(Read(player, "TargetID"), playerId + 1), "BMR party support preserves selection");
             Set(player, "TargetID", enemyId);
             Set(config, "MovementMode", Enum.Parse(B("AI.AIMovementMode"), "PositionalOnly"));
+            Probe(true, "positional-only before native recommendation");
             check(Apply() && goals.Count == 0 && Read(hints, "RecommendedPositional") is ITuple tuple &&
                 ReferenceEquals(tuple[0], enemy) && tuple[1]?.ToString() == "Rear", "BMR PositionalOnly uses the native recommendation");
+            Probe(false, "existing native recommendation preserved");
             Set(hints, "RecommendedPositional", null);
+            Set(player, "TargetID", 0UL);
+            Probe(false, "positional-only needs selection", solo: true);
+            Set(player, "TargetID", enemyId);
             AddEnemy(enemyId + 1, 1);
             check(!Area(2) && !Keep(), "BMR positional-only mode excludes range and AoE movement");
             Set(config, "MovementMode", Enum.Parse(B("AI.AIMovementMode"), "Full"));
+            Probe(false, "ambiguous targets", confirmed: false);
+            Probe(true, "confirmed attack on selected enemy among several");
             Circle(0, 2);
             check(!Area(2) && !Keep() && !Apply() && goals.Count == 0, "BMR avoid hazards before AoE");
             forbidden.Clear();
@@ -224,6 +258,7 @@ internal static class BossRebornAiTests
                 enemyId, false, 2, 0f, 2, 5f, 0f, (Func<ulong, bool>)(_ => true)]), submitted) &&
                 Score(0, -2) >= 3 && Score(12, 0) == 0 && goals.Count == 1,
                 "BMR unknown next skill never invents a single-target distance");
+            Probe(false, "existing AoE goal preserved");
             goals.Clear();
             foreach (var kind in new[] { 2, 3, 4 })
             {

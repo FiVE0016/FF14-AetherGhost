@@ -143,6 +143,9 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
         if (!daily.Ready || !preferences.Current.MaintainCombatRange || !IsPvE() ||
             !condition[ConditionFlag.InCombat] || condition[ConditionFlag.Mounted])
             strike = default;
+        if (!WantsNorth || !daily.Ready || !condition[ConditionFlag.InCombat] || client.IsPvP ||
+            objects.LocalPlayer is not { IsDead: false, ClassJob.RowId: 41 })
+            deferred = default;
         if (!daily.Ready) return;
         if (!preferences.Current.AutoAoePosition) areaSample = default;
 
@@ -163,6 +166,7 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
                 ReleaseTankInvulnerabilityProtection();
             else if (!WantsEvadeReserve && (evadeChargePatch != null || evadeBindingFailed))
                 ReleaseEvadeReserve();
+            if (!WantsNorth && (north != null || northFailed)) ReleaseNorth();
             if (Enabled) ObserveMovement();
             var now = Environment.TickCount64;
             if (now < nextProbe)
@@ -185,6 +189,7 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
             // example, must not stop protection or make us install unrelated combat hooks.
             RefreshTankInvulnerabilityProtection(provider);
             RefreshEvadeReserve(provider);
+            RefreshNorth(provider);
             RefreshRaiseSwiftcast(provider);
             if (!NeedsSelection)
             {

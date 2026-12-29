@@ -164,15 +164,23 @@ internal sealed partial class BossPositionalGoal
         bool allowUnselected) =>
         ApplyDirectional(manager, playerId, targetId, side, cushion, duty, allowUnselected, 3f, false);
 
-    internal string ApplyDirectional(object manager, ulong playerId, ulong targetId, MeleeSide side, float cushion,
-        bool duty, bool allowUnselected, float reach, bool confirmedTarget)
+    // Probe the same frame before the planner fills its goal list. This must
+    // never add a goal or replace the native positional recommendation.
+    internal bool CanPrepareDirectional(object manager, ulong playerId, ulong targetId, bool duty,
+        bool allowUnselected, bool confirmedTarget) =>
+        DirectionalBlock(manager, playerId, targetId, duty, allowUnselected, confirmedTarget,
+            out _, out _, out _, out _) == null &&
+        (reborn == null || reborn.PositionalOnly || reborn.FollowingSelf);
+
+    private string? DirectionalBlock(object manager, ulong playerId, ulong targetId, bool duty,
+        bool allowUnselected, bool confirmedTarget, out object hints, out object player,
+        out object destination, out object? target)
     {
-        if (!(reach is > 0 and <= 30)) return "无法确认身位技能射程。";
-        if (MovementBlock(manager, playerId, duty, out var hints, out var player, out var destination) is { } reason)
+        target = null;
+        if (MovementBlock(manager, playerId, duty, out hints, out player, out destination) is { } reason)
             return reason;
         if (!TargetAgrees(hints, player, targetId, allowUnselected) || binding.PotentialTargets is not { } potential ||
             potential.List.GetValue(hints) is not IEnumerable enemies) return "等待 BossMod 和 WrathCombo 目标一致。";
-        object? target = null;
         foreach (var enemy in enemies)
         {
             if (potential.Priority.GetValue(enemy) is not (int and >= 0) ||
@@ -191,11 +199,22 @@ internal sealed partial class BossPositionalGoal
             return "目标正在攻击你。";
         if (HasOtherPositional(manager, duty))
             return "其他预设已安排身位。";
+        if (reborn?.PositionalOnly == true && !Equals(binding.TargetId.GetValue(player), targetId))
+            return "BMR 仅身位模式需要选中敌人。";
+        return null;
+    }
+
+    internal string ApplyDirectional(object manager, ulong playerId, ulong targetId, MeleeSide side, float cushion,
+        bool duty, bool allowUnselected, float reach, bool confirmedTarget)
+    {
+        if (!(reach is > 0 and <= 30)) return "无法确认身位技能射程。";
+        if (DirectionalBlock(manager, playerId, targetId, duty, allowUnselected, confirmedTarget,
+                out var hints, out var player, out var destination, out var target) is { } reason)
+            return reason;
         var positional = side == MeleeSide.Rear ? rear : flank;
         if (reborn?.PositionalOnly == true)
         {
             // In PositionalOnly the native planner ignores GoalZones and reads this per-frame hint.
-            if (!Equals(binding.TargetId.GetValue(player), targetId)) return "BMR 仅身位模式需要选中敌人。";
             recommended.SetValue(hints, Activator.CreateInstance(recommended.FieldType, [target, positional, true, false]));
             return Submitted;
         }

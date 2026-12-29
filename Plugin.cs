@@ -206,6 +206,7 @@ public sealed partial class Plugin : IDisposable
                 positionals = new(pi, preferences, daily, framework, clientState, condition, objects, targets, data,
                     log, targetPriority, sheathedAutomation, combatApproach, wrathTankTarget);
                 targetPriority.Positionals = positionals;
+                if (wrathTankTarget != null) wrathTankTarget.Positionals = positionals;
             }
         }
         catch (Exception ex) { log.Warning("近战身位协调未加载。{Error}", DiagnosticPrivacy.Error(ex)); }

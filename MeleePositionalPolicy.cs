@@ -38,3 +38,20 @@ internal readonly record struct MeleeHint(MeleeSide Side, uint Action, int Lead,
         return movement;
     }
 }
+
+internal static class NorthTiming
+{
+    // Wrath needs over 0.60 s plus animation lock. Leave 0.25 s
+    // for a further rotation tick and normal network jitter.
+    internal static bool CanWait(float remaining, float animationLock) =>
+        remaining is > 0 and <= 1.25f && animationLock is >= 0 and <= 0.5f &&
+        remaining > 0.85f + animationLock;
+}
+
+internal readonly record struct DeferredNorth(ulong Player, ulong Target, uint Territory,
+    long Started, bool Simple, bool Dynamic, int Reserve)
+{
+    internal bool Matches(ulong player, ulong enemy, uint territory, long now) =>
+        Player != 0 && Player == player && Target != 0 && Target == enemy && Territory == territory &&
+        now - Started is >= 0 and <= 10_000;
+}

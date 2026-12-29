@@ -32,6 +32,60 @@ internal sealed class MeleePositionalModule(
     private MeleeHint? lastHint;
     private volatile string status = "等待身位预测。";
 
+    // Keep only an eligibility sample from the live Boss tick. Wrath may check
+    // True North before it has produced a hint or while the player is in position.
+    private (ulong Player, ulong Enemy, bool Unselected) walk;
+    private WeakReference<Binding>? walkProvider;
+
+    private bool CurrentWalk(IBattleChara target) =>
+        framework.IsInFrameworkUpdateThread && Enabled && daily.Ready && walk.Player != 0 &&
+        Environment.TickCount64 - lastTick is >= 0 and <= 150 && target.Address != 0 &&
+        target.GameObjectId == walk.Enemy && lastTerritory == client.TerritoryType &&
+        objects.LocalPlayer is { IsDead: false, Address: not 0 } player &&
+        player.GameObjectId == walk.Player && player.ClassJob.RowId == lastJob;
+
+    internal MeleeSide? ImminentSide(IBattleChara target) =>
+        CurrentWalk(target) && lastHint is { Lead: 1 } h && CombatRangePolicy.Side(h.Action) == h.Side ? h.Side : null;
+
+    // Called from Wrath's automatic decision only. Never query the rotation or
+    // its positional IPC here, since either could re-enter action selection.
+    internal bool CanWalkForTrueNorth(IBattleChara target)
+    {
+        if (!CurrentWalk(target) || walkProvider == null || !walkProvider.TryGetTarget(out var binding) ||
+            !BossProvider.IsLoaded(pi, binding.Assembly) || !client.IsLoggedIn || client.IsPvP ||
+            !condition[ConditionFlag.InCombat] || condition[ConditionFlag.BetweenAreas] ||
+            condition[ConditionFlag.BetweenAreas51] || condition[ConditionFlag.Mounted] ||
+            condition[ConditionFlag.WatchingCutscene] || condition[ConditionFlag.OccupiedInCutSceneEvent] ||
+            condition[ConditionFlag.Jumping] || condition[ConditionFlag.Jumping61] ||
+            objects.LocalPlayer is not { IsCasting: false } player || Environment.TickCount64 < manualUntil ||
+            CombatApproach.ManualMovement() || InputManager.IsAutoRunning() || preferences.ManualActions?.Holding == true ||
+            approach?.Busy == true || priority.Evade?.YieldForMechanic() == true ||
+            priority.HasBorrowedTarget() || targets.SoftTarget != null ||
+            target is not { IsDead: false, IsTargetable: true, CurrentHp: > 0 } ||
+            !target.StatusFlags.HasFlag(StatusFlags.Hostile | StatusFlags.InCombat)) return false;
+        var config = preferences.Current;
+        var locked = priority.ManualCombatLock();
+        var hard = targets.Target?.GameObjectId ?? 0;
+        if (!MeleeHint.EnabledJob(lastJob, config.MeleePositionalJobs) ||
+            locked != 0 && locked != walk.Enemy || hard != 0 && hard != walk.Enemy ||
+            !automation.CanPosition(config.MeleePositionalsInAutoDuty, out var duty)) return false;
+        if (walk.Unselected)
+        {
+            if (!config.MeleePositionalSolo || locked != 0 ||
+                solo.Excludes(walk.Enemy, config.MeleePositionalIncludeCleared)) return false;
+        }
+        else if (hard != walk.Enemy) return false;
+        if (binding.Reborn && config.MaintainCombatRange &&
+            priority.RecentCombatAttack(Environment.TickCount64).Target != walk.Enemy) return false;
+        if (!binding.Reborn && (!modules.HasFunction || !MeleeHint.CompatibleMovement(modules.InvokeFunc(), duty)))
+            return false;
+        foreach (var buff in player.StatusList)
+            if (buff.StatusId == 1250) return false;
+        foreach (var buff in target.StatusList)
+            if (buff.StatusId == 3808) return false;
+        return wrath?.IsInvincible(target) != true && wrath?.IsSightBlocked(target) != true;
+    }
+
     internal ToolboxPreferences Preferences => preferences;
     internal bool Enabled => preferences.Current.MeleePositionals;
     internal void ManualClear(ulong id)
@@ -49,6 +103,7 @@ internal sealed class MeleePositionalModule(
         // A provider reload or a failed optional check must never interrupt BossMod's original update.
         try
         {
+            walk = default;
             if (!daily.Ready || !framework.IsInFrameworkUpdateThread) return;
             var now = lastTick = Environment.TickCount64;
             if (now < retryAt) return;
@@ -86,6 +141,7 @@ internal sealed class MeleePositionalModule(
         }
         catch (Exception error)
         {
+            walk = default;
             retryAt = Environment.TickCount64 + 10_000;
             lastReason = "";
             status = "身位接口暂不可用，已停止提交并等待重试。";
@@ -171,6 +227,20 @@ internal sealed class MeleePositionalModule(
         var wire = hint.HasFunction ? hint.InvokeFunc() : null;
         var predicted = MeleeHint.TryRead(wire, id, out var h);
         var coordinated = binding.Reborn && config.MaintainCombatRange;
+        // Sample before submitting our own goal, which would otherwise look
+        // like a conflicting movement. Never change the ordinary goal decision.
+        try
+        {
+            var probeDuty = false;
+            if ((binding.Reborn || automation.CanPosition(config.MeleePositionalsInAutoDuty, out probeDuty)) &&
+                goal.CanPrepareDirectional(manager, player.GameObjectId, id, probeDuty, unselected, coordinated))
+            {
+                if (walkProvider == null || !walkProvider.TryGetTarget(out var previous) || !ReferenceEquals(previous, binding))
+                    walkProvider = new(binding);
+                walk = (player.GameObjectId, id, unselected);
+            }
+        }
+        catch (Exception) { walk = default; }
         float reach = 0;
         if (coordinated)
         {
