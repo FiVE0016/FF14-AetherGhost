@@ -20,7 +20,11 @@ internal static partial class PluginCatalog
 
     // Query once per snapshot, then check the exact plugin again before applying. Never create
     // an entry in a collection or persist a temporary override as the user's startup choice.
-    internal static Func<object, string?> ToggleGuard(object manager)
+    internal static Func<object, string?> ToggleGuard(object manager) => Guard(manager, false);
+
+    // The ordinary plugin center keeps its special integrations protected.
+    // A deliberate, journalled whole-plugin change has its own confirmation.
+    private static Func<object, string?> Guard(object manager, bool overlap)
     {
         try
         {
@@ -35,7 +39,11 @@ internal static partial class PluginCatalog
             {
                 try
                 {
-                    if (Protected(Get<string>(plugin, "InternalName")) is { } reason) return reason;
+                    var name = Get<string>(plugin, "InternalName");
+                    if (Protected(name) is { } reason && !(overlap && name is ("DailyRoutines" or "BossModReborn"))) return reason;
+                    if (overlap && name == "BossModReborn" && Items(manager, "InstalledPlugins").Any(p =>
+                        Get<string>(p, "InternalName") == "BossMod" && Get<object>(p, "State").ToString() != "Unloaded"))
+                        return "原版 BossMod 未停用，请先核对版本互斥。";
                     if (Get<bool>(plugin, "IsDev")) return "请在原版安装器管理开发插件。";
                     if (Get<bool>(plugin, "IsBanned") || Get<bool>(plugin, "IsOutdated") ||
                         Get<bool>(plugin, "IsOrphaned") || Get<bool>(plugin, "IsDecommissioned") ||
@@ -55,7 +63,36 @@ internal static partial class PluginCatalog
         catch (Exception) { return _ => "当前卫月版本请使用原版安装器启停。"; }
     }
 
-    internal static Task<string> SetEnabledAsync(Installed item, bool enabled) => RunExclusive(() =>
+    internal static Task<string> SetEnabledAsync(Installed item, bool enabled) =>
+        RunExclusive(() => SetInstalled(item, enabled, false));
+
+    internal static bool? OverlapState(string name, Guid id, string version, out Installed? item)
+    {
+        item = null;
+        if (id == Guid.Empty || !OverlapLedger.Plugins.Contains(name)) return null;
+        try
+        {
+            var manager = Service(Api, Manager);
+            var plugin = Items(manager, "InstalledPlugins").Single(p => Get<string>(p, "InternalName") == name);
+            var manifest = Get<ILocalPluginManifest>(plugin, "Manifest");
+            if (Get<Guid>(plugin, "EffectiveWorkingPluginId") != id || manifest.WorkingPluginId != id ||
+                manifest.AssemblyVersion?.ToString() != version || Guard(manager, true)(plugin) != null) return null;
+            var state = Get<object>(plugin, "State").ToString()!;
+            item = new(name, state, "", null, plugin);
+            return state == "Loaded";
+        }
+        catch (Exception) { return null; }
+    }
+
+    // OverlapMonitor already holds the installer lock before writing the journal.
+    internal static Task<string> SetOverlapAsync(FeatureBackup record, bool enabled) => Task.Run(() =>
+    {
+        if (OverlapState(record.Key, record.Installation, record.Version, out var item) != !enabled || item == null)
+            return Task.FromResult(Changed);
+        return SetInstalled(item, enabled, true);
+    });
+
+    private static Task<string> SetInstalled(Installed item, bool enabled, bool overlap)
     {
         if (item.BlockReason != null) return Task.FromResult(item.BlockReason);
         var manager = Service(Api, Manager);
@@ -68,7 +105,7 @@ internal static partial class PluginCatalog
         }
 
         if (!SameInstance()) return Task.FromResult(Changed);
-        if (ToggleGuard(manager)(plugin) is { } reason) return Task.FromResult(reason);
+        if (Guard(manager, overlap)(plugin) is { } reason) return Task.FromResult(reason);
         var contract = BossPluginLoader.Contract(Api);
         var profiles = Service(Api, Profiles);
         var profile = BossPluginLoader.StateOwner(profiles);
@@ -85,7 +122,7 @@ internal static partial class PluginCatalog
         Task Load() => (Task)contract.Load.Invoke(plugin, [PluginLoadReason.Installer, false, CancellationToken.None])!;
         Task Unload() => (Task)contract.Unload.Invoke(plugin, [contract.Mode])!;
         return Change(new BossEndpoint(name, State, Wanted, Save, Unload, Load), enabled, Current);
-    });
+    }
 
     // Match the native installer order. Persist just this plugin (apply:false), never reload
     // unrelated plugins. On failure undo only changes still attributable to this operation.

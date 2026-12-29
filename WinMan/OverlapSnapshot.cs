@@ -33,7 +33,7 @@ internal static class OverlapSnapshot
 
     // WrathCombo.Combos.Preset 1.0.4.29. Each entry includes the parent combo, not
     // just a checkbox left behind by a job whose parent preset is now disabled.
-    private static readonly (int Parent, int Preset)[] Lucid =
+    internal static readonly (int Parent, int Preset)[] Lucid =
     [
         (1004, 1008), (1041, 1042), (1023, 1098), (1010, 1099), // AST
         (70030, 70054), (70031, 70065), (70032, 70069), (70033, 70072), // BLU
@@ -43,12 +43,12 @@ internal static class OverlapSnapshot
         (17000, 17031), (17049, 17060), // SMN
         (19099, 19006), (19190, 19191), (19300, 19308), (19007, 19204), // WHM
     ];
-    private static readonly (int Parent, int Preset)[] TankInterrupt =
+    internal static readonly (int Parent, int Preset)[] TankInterrupt =
     [
         (100099, 100000), (5120, 5121), (7003, 7084), (7200, 7222),
         (11002, 11058), (11015, 11059), (18002, 18066), (18016, 18067),
     ];
-    private static readonly (int Parent, int Preset)[] OtherInterrupt =
+    internal static readonly (int Parent, int Preset)[] OtherInterrupt =
     [
         (100095, 100041), (3009, 3020), (3015, 3043), (4010, 4014), (4040, 4042),
         (8100, 8113), (8300, 8311), (6100, 6196), (6201, 6296), (9005, 9044), (9027, 9045),

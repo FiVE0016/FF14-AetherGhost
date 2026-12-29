@@ -63,24 +63,31 @@ internal sealed class DailyFeatureAccess(IDalamudPluginInterface pi)
             return Empty("PairModules") && Empty("PrecedingModules") && Empty("ConflictModules");
         }
 
-        internal static bool CanSaveLogo(object obj) =>
-            obj.GetType().GetProperty("SkipLogo") is { CanWrite: true, PropertyType: var type } && type == typeof(bool) &&
-            obj.GetType().GetMethod("Save", Instance, Type.EmptyTypes)?.ReturnType == typeof(void);
+        internal static bool CanSave(object obj, string key) =>
+            key is "SkipLogo" or "PreventAFK" &&
+            obj.GetType().GetProperty(key) is { GetMethod.IsPublic: true, SetMethod.IsPublic: true, PropertyType: var type } &&
+            type == typeof(bool) && obj.GetType().GetMethod("Save", Instance, Type.EmptyTypes)?.ReturnType == typeof(void);
 
-        internal static void SaveLogo(object obj, bool value)
+        internal static void SaveSetting(object obj, string key, bool value)
         {
-            var property = obj.GetType().GetProperty("SkipLogo")!;
+            if (!CanSave(obj, key)) throw new InvalidOperationException();
+            var property = obj.GetType().GetProperty(key)!;
             var save = obj.GetType().GetMethod("Save", Instance, Type.EmptyTypes)!;
             var old = (bool)property.GetValue(obj)!;
-            if (old == value || !CanSaveLogo(obj)) throw new InvalidOperationException();
+            if (old == value) throw new InvalidOperationException();
             try
             {
                 property.SetValue(obj, value);
                 save.Invoke(obj, null);
+                if (!Equals(property.GetValue(obj), value)) throw new InvalidOperationException("Daily 设置未生效。");
             }
             catch
             {
-                if (Equals(property.GetValue(obj), value)) property.SetValue(obj, old);
+                if (Equals(property.GetValue(obj), value))
+                {
+                    property.SetValue(obj, old);
+                    save.Invoke(obj, null);
+                }
                 throw;
             }
         }
@@ -95,7 +102,7 @@ internal sealed class DailyFeatureAccess(IDalamudPluginInterface pi)
         if (key is "SkipLogo" or "PreventAFK")
         {
             if (config.GetType().GetProperty(key)?.GetValue(config) is not bool value) return null;
-            return new(config, null, value, checkWrite && key == "SkipLogo" && Contract.CanSaveLogo(config));
+            return new(config, null, value, checkWrite && Contract.CanSave(config, key));
         }
         if (!api.Known(key, id) ||
             config.GetType().GetProperty("ModuleEnabled")?.GetValue(config) is not Dictionary<string, bool> configured ||
@@ -170,7 +177,7 @@ internal sealed class DailyFeatureAccess(IDalamudPluginInterface pi)
             throw new InvalidOperationException("Daily 模块或配置已变化，请重新检查。");
         if (state.Name == null)
         {
-            Contract.SaveLogo(state.Config, enabled);
+            Contract.SaveSetting(state.Config, key, enabled);
             return;
         }
         bool accepted = enabled

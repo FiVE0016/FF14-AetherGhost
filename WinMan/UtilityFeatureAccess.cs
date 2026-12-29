@@ -15,7 +15,7 @@ internal sealed class UtilityFeatureAccess(IDalamudPluginInterface pi)
         (plugin, key) switch
         {
             ("AutoHook", "ResetAfkTimer") => version == new Version(6, 1, 1, 7),
-            ("Questionable", "RepairGear") => version == new Version(16, 1, 0, 1),
+            ("Questionable", "RepairGear" or "ClearTimeManeuvers" or "SkipSniping" or "ConfigureTextAdvance") => version == new Version(16, 1, 0, 1),
             _ => false,
         };
 
@@ -25,7 +25,7 @@ internal sealed class UtilityFeatureAccess(IDalamudPluginInterface pi)
         if (p is not { IsLoaded: true, IsDev: false } || p.Manifest?.ScheduledForDeletion != false ||
             !Supported(plugin, key, p.Version)) return null;
         var assembly = AppDomain.CurrentDomain.GetAssemblies().SingleOrDefault(a =>
-            !a.IsDynamic && a.GetName().Name == plugin && a.GetName().Version == p.Version &&
+            !a.IsDynamic && a.FullName?.StartsWith(plugin + ",", StringComparison.Ordinal) == true && a.GetName().Name == plugin && a.GetName().Version == p.Version &&
             pi.GetPlugin(a) is { IsLoaded: true } active && ReferenceEquals(p.Manifest, active.Manifest));
         if (assembly == null) return null;
         if (plugin == "AutoHook")
@@ -43,7 +43,7 @@ internal sealed class UtilityFeatureAccess(IDalamudPluginInterface pi)
         {
             var type = assembly.GetType("Questionable.Configuration", true)!;
             var config = type.GetMethod("Instance", Static, Type.EmptyTypes)?.Invoke(null, null);
-            return config?.GetType() == type ? Repair(config, change, QuestIdle) : null;
+            return config?.GetType() == type ? QuestOption(config, key, change, QuestIdle) : null;
         }
     }
 
@@ -53,11 +53,12 @@ internal sealed class UtilityFeatureAccess(IDalamudPluginInterface pi)
         return running.HasFunction && !running.InvokeFunc();
     }
 
-    private static Slot? Repair(object config, bool change, Func<bool> idle)
+    private static Slot? QuestOption(object config, string key, bool change, Func<bool> idle)
     {
+        if (key is not ("RepairGear" or "ClearTimeManeuvers" or "SkipSniping" or "ConfigureTextAdvance")) return null;
         var type = config.GetType();
         var general = type.GetProperty("General", Instance)?.GetValue(config);
-        if (general?.GetType().GetProperty("RepairGear") is not { CanRead: true, CanWrite: true } option ||
+        if (general?.GetType().GetProperty(key) is not { CanRead: true, CanWrite: true } option ||
             option.PropertyType != typeof(bool)) return null;
         // Do not apply a backup from the base profile to a character-scoped patch.
         var writable = change && type.GetProperty("ActiveProfileName", Instance) is { } profile &&

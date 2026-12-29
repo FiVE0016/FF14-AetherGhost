@@ -4,12 +4,21 @@ namespace LocalToolkit.WinMan;
 
 // Each switch gets its own recovery record. It survives plugin unloads and never
 // contains a copy of the other plugin's configuration, credentials or character data.
-internal sealed record FeatureBackup(string Key, Guid Installation, string Version, bool Original, DateTime SavedUtc, string? Profile);
+internal sealed record FeatureBackup(string Key, Guid Installation, string Version, bool Original, DateTime SavedUtc, string? Profile)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? OriginalParts { get; init; }
+}
 
 internal sealed class OverlapLedger(string directory)
 {
-    internal static readonly string[] Keys = OverlapRules.All.Where(r => r.Kind != OverlapKind.Linked)
-        .Select(r => r.Target).Distinct(StringComparer.Ordinal).ToArray();
+    // A feature can occur on either side of several rules. Keep a single
+    // durable entry per actual switch, independent of its recommendation.
+    internal static readonly string[] Modules = OverlapRules.All.SelectMany(r => new[] { r.Target, r.Keep })
+        .Where(k => k.Contains('.')).Distinct(StringComparer.Ordinal).ToArray();
+    internal static readonly string[] Plugins = OverlapRules.All.SelectMany(r => new[] { r.LeftId, r.RightId })
+        .Distinct(StringComparer.Ordinal).Where(id => id != "LocalToolkit").ToArray();
+    internal static readonly string[] Keys = [.. Modules, .. Plugins];
 
     private string FileFor(string key) => Keys.Contains(key, StringComparer.Ordinal)
         ? Path.Combine(directory, key + ".json") : throw new ArgumentException(nameof(key));
@@ -17,6 +26,7 @@ internal sealed class OverlapLedger(string directory)
     internal FeatureBackup? Read(string key)
     {
         var path = FileFor(key);
+        if (!File.Exists(path)) return null;
         try
         {
             using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);

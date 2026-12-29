@@ -2,19 +2,21 @@ namespace LocalToolkit.WinMan;
 
 internal enum OverlapKind { Both, Conditional, Linked }
 
-// Target is always the individual switch proposed for disabling. A bare plugin ID
-// denotes presence, used for integration context only. All other keys are booleans.
+// Direction expresses a recommendation, never ownership of the switch.
+// A bare ID denotes the whole plugin. Qualified keys denote individual options.
 internal sealed record OverlapRule(OverlapKind Kind, string Title, string Target, string Keep,
     string Reason, string? Requires = null)
 {
     internal static string Owner(string key) => key.Split('.', 2)[0];
     internal static string Label(string id) => id switch
     {
-        "LocalToolkit" => "AETHER GHOST", "Dredgen" => "DREDGEN", "BossModReborn" => "BMR",
+        "LocalToolkit" => "AETHER GHOST", "Dredgen" => "DREDGEN", "Wayfinder" => "WAYFINDER", "BossModReborn" => "BMR",
         "DailyRoutines" => "Daily", "MappingTheRealm" => "MTR", "Questionable" => "QST",
         _ => id,
     };
-    internal string Left => Label(Owner(Target));
+    internal string LeftId => Owner(Target);
+    internal string RightId => Owner(Keep);
+    internal string Left => Label(LeftId);
     internal string Right => Label(Owner(Keep));
     internal bool Applies(IReadOnlyDictionary<string, bool> states) =>
         states.GetValueOrDefault(Target) && states.GetValueOrDefault(Keep) &&
@@ -28,7 +30,7 @@ internal static class OverlapRules
         new(OverlapKind.Both, "PvE 自动普攻", "DailyRoutines.AutoEnableAttack", "BossModReborn.AutoAutos",
             "BMR 会根据倒计时、友方目标等条件决定是否开始普攻。"),
         new(OverlapKind.Both, "PvE 自动普攻", "LocalToolkit.PveAutoAttack", "BossModReborn.AutoAutos",
-            "BMR 已管理普攻。若更需要工具箱的目标保护，请保留现状并手动调整 BMR。"),
+            "BMR 已管理普攻。需要机灵的目标保护时也可以改关 BMR 的普攻。"),
         new(OverlapKind.Both, "读条时限制移动", "DailyRoutines.AutoCastMovementLock", "BossModReborn.PreventMovingWhileCasting",
             "BMR 可结合走位处理读条，避免两套限制同时阻止起步。"),
         new(OverlapKind.Both, "目标死亡停读", "DailyRoutines.AutoCancelCast", "BossModReborn.CancelCastOnDeadTarget",
@@ -50,9 +52,9 @@ internal static class OverlapRules
         new(OverlapKind.Both, "退出读秒", "LocalToolkit.SkipExitCountdown", "DailyRoutines.InstantLogout",
             "两项都处理退出过程，保留一项便于排查退出问题。"),
         new(OverlapKind.Conditional, "前线地图点位", "DailyRoutines.m_90eee9a4", "Dredgen.Radar",
-            "DREDGEN 保留射程、描边和提示音。关闭会停用 Daily 整个点位模块，可能同时失去倒计时等附加显示。"),
+            "DREDGEN 保留射程、描边和提示音。关闭 Daily 会停用整个点位模块，可能同时失去倒计时等附加显示。"),
         new(OverlapKind.Conditional, "前线人物显示", "DailyRoutines.m_c3e0d37c", "Dredgen.Radar",
-            "只在前线有显示交集。关闭会停用 Daily 的这项人物显示，不影响 DREDGEN 雷达。"),
+            "只在前线有显示交集。关闭 Daily 人物显示不影响 DREDGEN 雷达。"),
         new(OverlapKind.Conditional, "醒梦", "DailyRoutines.AutoLucidDreaming", "WrathCombo.Lucid",
             "已启用包含醒梦的职业预设。Wrath 可配合循环安排插入时机，其他职业或不用连击时未必覆盖。"),
         new(OverlapKind.Conditional, "打断与眩晕", "DailyRoutines.AutoManageInterruptAction", "WrathCombo.Interrupt",
@@ -89,6 +91,26 @@ internal static class OverlapRules
             "按 TextAdvance 的对话规则处理，减少多个插件同时推进对话。"),
         new(OverlapKind.Conditional, "自动跳过过场", "DailyRoutines.AutoCutsceneSkip", "TextAdvance.CutsceneSkip",
             "TextAdvance 的跳过与确认均已开启，可统一由它处理。"),
+        new(OverlapKind.Conditional, "自动接取任务", "DailyRoutines.AutoQuestAccept", "TextAdvance.QuestAccept",
+            "TextAdvance 按配置接取任务，关闭一侧可减少两次确认。"),
+        new(OverlapKind.Conditional, "自动完成任务", "DailyRoutines.AutoQuestComplete", "TextAdvance.QuestComplete",
+            "两项都可能处理任务完成窗口。请保留符合自己奖励选择习惯的一侧。"),
+        new(OverlapKind.Conditional, "任务物品提交", "DailyRoutines.AutoRequestItemSubmit", "TextAdvance.ItemSubmit",
+            "两边都可能提交物品，关闭前请核对非任务窗口的处理需求。"),
+        new(OverlapKind.Conditional, "任务对白翻页", "Wayfinder.Advance", "DailyRoutines.AutoTalkSkip",
+            "WAYFINDER 只处理已核实的任务。自己控制节奏时还要核对快速跳过。"),
+        new(OverlapKind.Conditional, "快速跳过任务对白", "Wayfinder.SkipDialogue", "DailyRoutines.AutoTalkSkip",
+            "WAYFINDER 会先让 Daily 处理，关闭快速跳过仍可按正常节奏翻页。"),
+        new(OverlapKind.Conditional, "任务过场跳过", "Wayfinder.SkipCutscenes", "DailyRoutines.AutoCutsceneSkip",
+            "WAYFINDER 只跳过归属已核实的任务过场。Daily 还可能处理其他动画。"),
+        new(OverlapKind.Conditional, "任务对白翻页", "Wayfinder.Advance", "TextAdvance.TalkSkip",
+            "两侧都可能推进任务对白，快速跳过是单独的开关。"),
+        new(OverlapKind.Conditional, "快速跳过任务对白", "Wayfinder.SkipDialogue", "TextAdvance.TalkSkip",
+            "只关闭快速跳过时，正常节奏翻页仍由单独开关控制。"),
+        new(OverlapKind.Conditional, "任务过场跳过", "Wayfinder.SkipCutscenes", "TextAdvance.CutsceneSkip",
+            "两个插件都可能尝试跳过游戏允许跳过的剧情。"),
+        new(OverlapKind.Linked, "接取后的剧情处理", "Wayfinder.SkipOnAccept", "DailyRoutines.AutoQuestAccept",
+            "Daily 可负责接取，WAYFINDER 只在实际接到任务后处理剧情，不代为接取。"),
         new(OverlapKind.Conditional, "治疗目标重定向", "DailyRoutines.AutoRedirectActionTarget", "WrathCombo.RetargetHealingActionsToStack",
             "Wrath 使用治疗目标优先级。Daily 的重定向还可能影响其他技能，请先核对目标规则。"),
         new(OverlapKind.Linked, "选技与机制站位", "WrathCombo", "BossModReborn",

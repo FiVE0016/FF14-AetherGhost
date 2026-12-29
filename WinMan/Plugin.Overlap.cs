@@ -11,10 +11,11 @@ internal sealed partial class WindowManagerModule
     private int overlapFilter;
     private string overlapSearch = "";
     private bool resetOverlapScroll;
-    private static readonly string[] OverlapTabs = ["同时开启", "条件重叠", "正常联动", "恢复记录", "待核实"];
+    private OverlapMonitor.Finding? confirmPlugin;
+    private static readonly string[] OverlapTabs =
+        ["同时开启", "条件重叠", "正常联动", "恢复记录", "待核实", "全部开关", "外部变更"];
 
-    private static int Bucket(OverlapMonitor.Finding item) =>
-        item.Backup != null ? 3 : !item.Verified ? 4 : (int)item.Rule.Kind;
+    private static int Bucket(OverlapMonitor.Pair pair) => !pair.Verified ? 4 : (int)pair.Rule.Kind;
 
     private bool DrawOverlapTab(PluginCenterIndex index)
     {
@@ -47,9 +48,12 @@ internal sealed partial class WindowManagerModule
             return true;
         }
 
-        Span<int> counts = stackalloc int[5];
+        Span<int> counts = stackalloc int[7];
         counts.Clear();
         foreach (var item in report.Rows) counts[Bucket(item)]++;
+        counts[3] = report.Controls.Values.Count(c => c.Backup != null);
+        counts[5] = report.Controls.Count;
+        counts[6] = overlap.Changes.Count;
         for (var i = 0; i < counts.Length; ++i)
         {
             if (i == 4 && counts[i] == 0 && overlapFilter != i) continue;
@@ -58,42 +62,107 @@ internal sealed partial class WindowManagerModule
             if (ToolboxUi.Tab(label, overlapFilter == i))
             {
                 overlapFilter = i;
+                confirmPlugin = null;
                 resetOverlapScroll = true;
             }
         }
         ImGui.SetNextItemWidth(-1);
-        if (ImGui.InputTextWithHint("##featureSearch", "在此分类搜索功能或插件", ref overlapSearch, 80))
+        if (ImGui.InputTextWithHint("##featureSearch", "搜索功能、插件名或开关键名", ref overlapSearch, 80))
+        {
+            confirmPlugin = null;
             resetOverlapScroll = true;
-
+        }
         ImGui.TextWrapped(overlapFilter switch
         {
-            0 => "两边都已开启，不代表执行了两次。关闭只改按钮标明的一项。",
+            0 => "两边均已开启。建议仅供参考，可分别关闭任一侧。整插件停用在「全部开关」。",
             1 => "仅在特定职业、地图或操作中重叠。关闭会影响该功能的其他场景。",
-            2 => "这些插件各有分工，建议保留。加载状态不能证明每项联动都在运行。",
-            3 => "按原插件、版本和配置逐项恢复，其他设置不变。",
-            _ => "已保存的开关均为开启，当前无法核实运行状态。请打开对应插件检查。",
+            2 => "这些插件各有分工，建议保留。关闭依赖可能让其他功能不可用。",
+            3 => "只还原本页关闭过的项目。若已在别处恢复，可核实后移除记录。",
+            4 => "两侧配置有交集，当前无法核实部分开关。仅允许修改已核实的一侧。",
+            5 => "按插件查看所有已适配的开关，包括另一侧已关闭的项目。整插件停用会中断它的其他功能。",
+            _ => "本次加载以来在本页操作之外检测到的最近 50 条变化。只记录观察到的状态，不自动改回。",
         });
         if (report.Unreadable.Length != 0)
-            ImGui.TextWrapped("部分开关或记录未能读取，已跳过未确认的项目。请核对 " + string.Join("、", report.Unreadable));
+            ImGui.TextWrapped("有开关或记录无法读取，请核对 " + string.Join("、", report.Unreadable));
         var reason = overlap.Busy ? "正在处理" : CenterBlock();
-        if (reason != null && !overlap.Busy && overlapFilter is not (2 or 4)) ImGui.TextWrapped(reason);
+        if (reason != null && !overlap.Busy) ImGui.TextWrapped(reason);
+        if (confirmPlugin is { } confirm)
+        {
+            bool current = report.Controls.GetValueOrDefault(confirm.Key) == confirm;
+            var caption = confirm.Backup == null ? "停用" : "恢复";
+            ImGui.TextColored(ToolboxUi.Accent, $"确认{caption}整个 {confirm.Owner}？");
+            ImGui.TextWrapped(!current ? "状态已变化，请取消后重新检查。" :
+                confirm.Backup == null ? "将中断该插件全部任务，依赖它的其他功能也会停止。会保留配置和恢复记录。" :
+                "将重新加载该插件，并启用原有启动设置。");
+            if (ImGui.Button("取消##whole")) confirmPlugin = null;
+            ToolboxHelp.SameLineIfFits(f * 8);
+            ImGui.BeginDisabled(!current || reason != null);
+            try
+            {
+                if (ImGui.Button("确认" + caption + "##whole") && current && reason == null)
+                {
+                    overlap.Request(confirm);
+                    confirmPlugin = null;
+                }
+            }
+            finally { ImGui.EndDisabled(); }
+            return true;
+        }
         var draw = ImGui.BeginChild("##overlapList", new Vector2(0, Math.Max(f * 9, ImGui.GetContentRegionAvail().Y)), false);
         try
         {
             if (!draw) return true;
             if (resetOverlapScroll) { ImGui.SetScrollY(0); resetOverlapScroll = false; }
             var term = overlapSearch.Trim();
+            bool Match(string value) => value.Contains(term, StringComparison.OrdinalIgnoreCase);
             var found = false;
-            foreach (var item in report.Rows)
+            if (overlapFilter == 6)
+            {
+                if (overlap.Changes.Count > 0 && ImGui.SmallButton("清空变更提示")) overlap.ClearChanges();
+                foreach (var change in overlap.Changes)
+                {
+                    var label = OverlapRule.Label(OverlapRule.Owner(change.Key));
+                    if (!(Match(change.Title) || Match(change.Key) || Match(label) || Match(change.Detail))) continue;
+                    found = true;
+                    ImGui.TextWrapped($"{change.Time:HH:mm:ss}   {label} · {change.Title}   {change.Detail}");
+                    if (ImGui.IsItemHovered()) ImGui.SetTooltip(change.Key);
+                }
+            }
+            else if (overlapFilter is 3 or 5)
+            {
+                foreach (var item in report.Controls.Values.OrderBy(c => c.Owner, StringComparer.Ordinal)
+                             .ThenByDescending(c => c.Whole).ThenBy(c => c.Title, StringComparer.Ordinal))
+                {
+                    if (overlapFilter == 3 && item.Backup == null) continue;
+                    if (!(Match(item.Title) || Match(item.Key) || Match(OverlapRule.Label(item.Owner)))) continue;
+                    found = true;
+                    DrawSwitch(index, item, reason, true);
+                    ImGui.Separator();
+                }
+            }
+            else foreach (var item in report.Rows)
             {
                 if (Bucket(item) != overlapFilter) continue;
                 var rule = item.Rule;
-                bool Match(string value) => value.Contains(term, StringComparison.OrdinalIgnoreCase);
-                if (term.Length != 0 && !(Match(rule.Title) || Match(rule.Target) || Match(rule.Keep) ||
+                if (!(Match(rule.Title) || Match(rule.Target) || Match(rule.Keep) ||
                     Match(rule.Left) || Match(rule.Right) || Match(rule.Reason))) continue;
                 found = true;
-                ImGui.PushID(rule.Target);
-                try { DrawOverlapItem(index, item, reason); }
+                ImGui.PushID(rule.Target + "/" + rule.Keep);
+                try
+                {
+                    ImGui.Spacing();
+                    ImGui.TextColored(ToolboxUi.Accent, rule.Title);
+                    if (rule.Kind != OverlapKind.Linked)
+                    {
+                        ToolboxHelp.SameLineIfFits(f * 14);
+                        ImGui.TextColored(ToolboxUi.Accent, "建议保留 " + rule.Right);
+                    }
+                    ImGui.TextWrapped(rule.Reason);
+                    if (item.Suspended) ImGui.TextWrapped("QST 16 当前缺少原版 BossMod 或 MTR，或 BMR 未停用。");
+                    DrawSwitch(index, item.Left, reason, false);
+                    DrawSwitch(index, item.Right, reason, false);
+                    ImGui.Separator();
+                }
                 finally { ImGui.PopID(); }
             }
             if (!found) ImGui.TextDisabled(term.Length != 0 ? "没有匹配结果" : "此分类暂无项目");
@@ -118,60 +187,56 @@ internal sealed partial class WindowManagerModule
         _ => null,
     };
 
-    private void DrawOverlapItem(PluginCenterIndex index, OverlapMonitor.Finding item, string? reason)
+    private void DrawSwitch(PluginCenterIndex index, OverlapMonitor.Finding item, string? reason, bool title)
     {
-        var rule = item.Rule;
-        var restoring = item.Backup != null;
-        var linked = rule.Kind == OverlapKind.Linked;
-        var owner = OverlapRule.Owner(rule.Target);
-        var name = owner == "LocalToolkit" ? "AG" : rule.Left;
-        var title = restoring ? $"{rule.Title}   ·   {rule.Left}" : $"{rule.Title}   ·   {rule.Left} / {rule.Right}";
-        ImGui.Spacing();
-        ImGui.PushStyleColor(ImGuiCol.Text, ToolboxUi.Accent);
-        try { ImGui.TextWrapped(title); }
-        finally { ImGui.PopStyleColor(); }
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip(rule.Target + "\n" + rule.Keep);
-        if (item.Backup is { } backup)
+        var name = OverlapRule.Label(item.Owner);
+        ImGui.PushID(item.Key);
+        try
         {
-            var state = !item.Verified ? "未核实" : item.Current == true ? "已开启" : "已关闭";
-            ImGui.TextWrapped($"{backup.SavedUtc.ToLocalTime():MM-dd HH:mm}   原值为开启，当前{state}。");
-            if (!item.CanChange)
-                ImGui.TextWrapped("请核对原插件的加载状态、版本、配置档和当前开关。恢复记录会保留。");
-        }
-        else
-        {
-            if (!item.Verified)
-                ImGui.TextWrapped("配置有交集，运行状态待核实。请检查当前角色使用的开关。");
-            else ImGui.TextWrapped((linked ? "" : "建议保留 " + rule.Right + "。") + rule.Reason);
-            if (item.Suspended) ImGui.TextWrapped("当前未满足 QST 16 的运行条件，需原版 BossMod 和 MTR，且 BMR 停用。");
-        }
-        if ((LocalOption(rule.Target) ?? LocalOption(rule.Keep)) is { } topic && ImGui.SmallButton("查看机灵设置"))
-        {
-            GoToTopic(topic);
-            return;
-        }
-        if (!linked)
-        {
-            var caption = restoring ? item.Current == true ? "核实并移除记录" : "恢复 " + name : "关闭 " + name + " 此项";
+            var state = item.Current == null ? "未读取" : item.Current == true ? "已开启" : "已关闭";
+            var text = title || item.Whole || item.Key is "Dredgen.Radar" or "Questionable.ConfigureTextAdvance"
+                ? $"{name} · {item.Title}" : name;
+            ImGui.TextWrapped($"{text}    {state}" + (item.Verified ? "" : "（待核实）"));
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip(item.Key);
+            if (item.Backup is { } backup)
+            {
+                ImGui.TextWrapped($"{backup.SavedUtc.ToLocalTime():MM-dd HH:mm}   原值为开启" +
+                    (item.Current == true ? "，检测到当前已开启。" : "。"));
+                if (!item.CanChange) ImGui.TextWrapped("请核对安装版本、配置档、运行状态和分项原值。记录已保留。");
+            }
             if (item.CanChange)
             {
+                var caption = item.Backup != null ? item.Current == true ? "核实并移除记录" : "恢复 " + name + (item.Whole ? " 插件" : " 此项") :
+                    item.Whole ? "停用整个 " + name : "关闭 " + name + " 此项";
+                if (item.Backup == null) ToolboxHelp.SameLineIfFits(ImGui.CalcTextSize(caption).X + Em * 2);
                 ImGui.BeginDisabled(reason != null);
                 try
                 {
-                    if (ImGui.Button(caption) && reason == null) overlap!.Request(item);
+                    if (ImGui.Button(caption) && reason == null)
+                    {
+                        if (item.Whole && (item.Backup == null || item.Current == false)) confirmPlugin = item;
+                        else overlap!.Request(item);
+                    }
                 }
                 finally { ImGui.EndDisabled(); }
-                ToolboxHelp.SameLineIfFits(Em * 7);
             }
-            else if (!restoring && !item.Suspended)
+            else if (item.Backup == null && item.Current != false)
             {
-                ImGui.TextDisabled("仅供核对");
-                ToolboxHelp.SameLineIfFits(Em * 7);
+                ToolboxHelp.SameLineIfFits(Em * 8);
+                ImGui.TextDisabled(item.Whole ? "由卫月管理" : "暂不可修改");
             }
-            if (owner != "LocalToolkit" && index.Local.FirstOrDefault(r => r.Id == owner)?.Plugin is
-                    { IsLoaded: true, HasConfigUi: true } plugin && ImGui.SmallButton(rule.Left + " 设置"))
-                QueueLaunch(plugin, true);
+            if (LocalOption(item.Key) is { } topic)
+            {
+                ToolboxHelp.SameLineIfFits(Em * 6);
+                if (ImGui.SmallButton("查看设置")) GoToTopic(topic);
+            }
+            else if (item.Owner != "LocalToolkit" && index.Local.FirstOrDefault(r => r.Id == item.Owner)?.Plugin is
+                     { IsLoaded: true, HasConfigUi: true } plugin)
+            {
+                ToolboxHelp.SameLineIfFits(Em * 6);
+                if (ImGui.SmallButton("插件设置")) QueueLaunch(plugin, true);
+            }
         }
-        ImGui.Separator();
+        finally { ImGui.PopID(); }
     }
 }

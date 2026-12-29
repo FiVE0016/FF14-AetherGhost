@@ -229,7 +229,8 @@ internal sealed partial class WindowManagerModule
         {
             var active = !loggingOut && open && page == ToolPage.Plugins && !favorites && string.IsNullOrWhiteSpace(search)
                 && centerLastDraw != 0 && Environment.TickCount64 - centerLastDraw < 750;
-            if (active || overlap.Busy || overlap.Scanning) overlap.Tick(active, loggingOut, ChangeBlock);
+            var watching = active && centerTab == CenterTab.Health && !showCompatibility && review == null;
+            overlap.Tick(watching, loggingOut, ChangeBlock);
         }
         if (centerJob is { IsCompleted: true } job)
         {

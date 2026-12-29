@@ -112,8 +112,7 @@ internal sealed partial class WindowManagerModule
             if (tab == CenterTab.Updates && index.Updates.Length != 0) label += " " + index.Updates.Length;
             if (tab == CenterTab.Health)
             {
-                var count = index.Health.Length + (overlap?.Last?.Rows.Count(x => x.Backup == null &&
-                    x.Verified && x.Rule.Kind == OverlapKind.Both) ?? 0);
+                var count = index.Health.Length + (overlap?.Last?.Rows.Count(x => x.Verified && x.Rule.Kind == OverlapKind.Both) ?? 0);
                 if (count > 0) label += " " + count;
             }
             if (i > 0) ToolboxHelp.SameLineIfFits(ImGui.CalcTextSize(label).X + ImGui.GetStyle().FramePadding.X * 2);
