@@ -102,7 +102,7 @@ public sealed partial class Plugin : IDisposable
                 navigation.WorldVisit = new(pi, navigation, framework, commands, chat, preferences, condition, clientState,
                     playerState, objects, data, gameGui, evaluator, log, party);
             }
-            catch (Exception ex) { log.Warning("[一键旅行] 加载失败。{Reason}", DiagnosticPrivacy.Error(ex)); }
+            catch (Exception ex) { log.Warning("[轨道转移] 加载失败。{Reason}", DiagnosticPrivacy.Error(ex)); }
             try { navigation.Flag = new(pi, navigation, framework, clientState, playerState, objects, condition, chat, commands,
                 log, preferences, data, gameGui, party); }
             catch (Exception ex) { log.Warning("[前往旗标] 加载失败。{Reason}", DiagnosticPrivacy.Error(ex)); }

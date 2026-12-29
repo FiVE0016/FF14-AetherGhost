@@ -27,8 +27,8 @@ internal sealed partial class WindowManagerModule
             draw.AddLine(new(right, mid - em * .6f), new(right, mid + em * .6f), Line);
             right -= em * .28f;
         }
-        else if (Tool(Glyph.Window, close - new Vector2(2 * slot, 0), em, "隐藏全部插件窗口 · /xlui show 恢复"))
-            commands.ProcessCommand("/xlui hide");
+        else if (Tool(Glyph.Travel, close - new Vector2(2 * slot, 0), em, QuickWorldVisit.Title, IsSelected(ToolPage.WorldVisit)))
+            SelectMenu(ToolPage.WorldVisit);
         if (Tool(Glyph.Gear, new(right - slot * (wide ? .5f : 1.5f), first), em, "界面外观、颜色、透明度与鼠标穿透"))
             openAppearance = true;
         if (wide) right -= slot;
@@ -206,7 +206,7 @@ internal sealed partial class WindowManagerModule
         return hit;
     }
 
-    private enum Glyph { Window, Close, Clear, Star, Gear, Book, Search, Copy, Eye, Back }
+    private enum Glyph { Travel, Close, Clear, Star, Gear, Book, Search, Copy, Eye, Back }
 
     private static void Icon(Glyph glyph, Vector2 center, float size, uint color)
     {
@@ -229,8 +229,8 @@ internal sealed partial class WindowManagerModule
 
         switch (glyph)
         {
-            case Glyph.Window:
-                Rect(1, 2, 23, 22); L(1, 8, 23, 8); L(9, 8, 9, 22);
+            case Glyph.Travel:
+                DrawWorldIcon(center, size, color);
                 break;
             case Glyph.Close:
             case Glyph.Clear:

@@ -93,11 +93,11 @@ internal sealed partial class QuickWorldVisit : IDisposable
         stopGate = new(stop);
         registered = commands.AddHandler(Command, new CommandInfo(Handle)
         {
-            AllowedInMacros = true, HelpMessage = "打开一键旅行的跨服页。输入服务器全名、home 回原服、stop 停止。"
+            AllowedInMacros = true, HelpMessage = "打开轨道转移的跨服页。输入服务器全名、home 回原服、stop 停止。"
         });
         travelRegistered = commands.AddHandler(TravelCommand, new CommandInfo(HandleTravel)
         {
-            AllowedInMacros = true, HelpMessage = "一键旅行。inn 回旅馆，tp 水晶名或编号，world 服务器名，home 回原服，flag 前往旗标，stop 停止。"
+            AllowedInMacros = true, HelpMessage = "轨道转移。inn 回旅馆，tp 水晶名或编号，world 服务器名，home 回原服，flag 前往旗标，stop 停止。"
         });
         framework.Update += Tick;
         if (prefs.Current.WorldVisitDiagnostics)

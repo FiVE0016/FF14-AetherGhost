@@ -160,9 +160,9 @@ internal static class WindowHelpTopics
 
     internal static readonly HelpTopic ToggleAll = new(
         "隐藏或恢复卫月窗口",
-        "暂时腾出游戏画面。这个按钮使用卫月的全局显示开关，所以普通卫月窗口和组合窗口会一起隐藏。",
+        "使用卫月的全局显示开关，暂时隐藏普通卫月窗口和组合窗口。",
         [
-            "点击「隐藏全部卫月窗口」，或输入 /windowfix hideall。",
+            "输入 /windowfix hideall 隐藏全部卫月窗口。",
             "窗口已隐藏时，直接在游戏聊天框输入 /windowfix showall 恢复显示。也可以把 /windowfix toggleall 放进自己的宏，再按一次恢复。",
             "想直接找回工具箱设置时，输入 /windowfix。它会请求恢复卫月界面并打开管理窗口。",
         ],

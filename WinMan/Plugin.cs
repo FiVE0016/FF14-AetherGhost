@@ -90,7 +90,7 @@ internal sealed partial class WindowManagerModule
         windowCommandRegistered = commands.AddHandler("/windowfix", new CommandInfo(OnCommand)
         {
             AllowedInMacros = true,
-            HelpMessage = "打开 AETHER GHOST。search 关键词 搜索并定位功能。hotbar 打开热键栏，keys 设置快捷键。travel 打开一键旅行，保留 world 跨服入口。mouse 关闭鼠标穿透。plugins 打开插件中心，settings 打开卫月设置。quick 切换 PvP 战斗小窗。hideall、showall、toggleall 控制全部卫月窗口。restore 还原组合尺寸，reset 解除全部组合。memory 打开内存诊断，diagnose 记录缩放诊断，icons 重读开发插件图标。",
+            HelpMessage = "打开 AETHER GHOST。search 关键词 搜索并定位功能。hotbar 打开热键栏，keys 设置快捷键。travel 打开轨道转移，保留 world 跨服入口。mouse 关闭鼠标穿透。plugins 打开插件中心，settings 打开卫月设置。quick 切换 PvP 战斗小窗。hideall、showall、toggleall 控制全部卫月窗口。restore 还原组合尺寸，reset 解除全部组合。memory 打开内存诊断，diagnose 记录缩放诊断，icons 重读开发插件图标。",
         });
         pi.UiBuilder.Draw += Draw;
         pi.UiBuilder.OpenMainUi += Show;

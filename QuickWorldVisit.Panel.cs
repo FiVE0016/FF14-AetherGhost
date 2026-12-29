@@ -5,7 +5,7 @@ namespace LocalToolkit;
 
 internal sealed partial class QuickWorldVisit
 {
-    internal const string Title = "一键旅行";
+    internal const string Title = "轨道转移";
     private enum Page { Crystals, Inn, World, Flag }
     private Page page;
     private static string CrystalKey(uint id) => id.ToString(System.Globalization.CultureInfo.InvariantCulture);

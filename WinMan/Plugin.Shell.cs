@@ -30,7 +30,7 @@ internal sealed partial class WindowManagerModule
         [
             (ToolPage.Overview, 0), (null, 1), (ToolPage.Combat, 3),
             (ToolPage.Support, 4), (ToolPage.Mobility, 5), (ToolPage.Windows, 6),
-            (ToolPage.Input, 24), (ToolPage.Items, 7), (ToolPage.WorldVisit, 25),
+            (ToolPage.Input, 24), (ToolPage.Items, 7),
             (ToolPage.Plugins, 17), (ToolPage.Languages, 8), (ToolPage.HostSettings, 12),
             (ToolPage.Maintenance, 10), (ToolPage.Manual, 11),
         ];
@@ -64,7 +64,7 @@ internal sealed partial class WindowManagerModule
     private static int SectionIndex(ToolPage? item) => item switch
     {
         ToolPage.Combat or ToolPage.Support or ToolPage.Mobility => 1,
-        ToolPage.Windows or ToolPage.Input or ToolPage.Items or ToolPage.WorldVisit => 2,
+        ToolPage.Windows or ToolPage.Input or ToolPage.Items => 2,
         ToolPage.Plugins or ToolPage.Languages or ToolPage.HostSettings or ToolPage.Maintenance or ToolPage.Manual => 3,
         _ => 0,
     };
@@ -215,7 +215,6 @@ internal sealed partial class WindowManagerModule
             var anchor = new Vector2(left + 1.3f * em, mid);
             var color = active ? Ice : hovered ? White : Text;
             if (item == ToolPage.Input) InputSettingsPage.DrawIcon(anchor, em * 1.12f, color);
-            else if (item == ToolPage.WorldVisit) DrawWorldIcon(anchor, em, color);
             else art?.Symbol(icon, anchor, 1.12f * em, color);
             var title = MenuTitle(item);
             var number = (i + 1).ToString("00");
@@ -230,17 +229,20 @@ internal sealed partial class WindowManagerModule
         var quickSize = new Vector2(right - left - ToolboxHelp.InlineWidth, (compact ? 1.85f : 2.16f) * em);
         var quickPos = new Vector2(left, bottom - foot + .23f * em);
         draw.AddLine(new(left, bottom - foot - .17f * em), new(right, bottom - foot - .17f * em), Line);
-        if (HitAt("##hideAll", quickPos, quickSize)) commands.ProcessCommand("/xlui hide");
-        var tint = ImGui.IsItemHovered() || ImGui.IsItemFocused() ? White : Text;
-        draw.AddRectFilled(quickPos, quickPos + quickSize, UiPaint.Ink(UiPart.Button, ToolboxUi.Backdrop(0x9B34302C)), .22f * em);
-        draw.AddRect(quickPos, quickPos + quickSize, Line, .22f * em);
+        if (HitAt("##travel", quickPos, quickSize)) SelectMenu(ToolPage.WorldVisit);
+        var travelActive = IsSelected(ToolPage.WorldVisit);
+        var travelHover = ImGui.IsItemHovered() || ImGui.IsItemFocused();
+        var tint = travelActive || travelHover ? White : Text;
+        var fill = travelActive ? selected : travelHover ? hover : UiPaint.Ink(UiPart.Button, ToolboxUi.Backdrop(0x9B34302C));
+        draw.AddRectFilled(quickPos, quickPos + quickSize, fill, .22f * em);
+        draw.AddRect(quickPos, quickPos + quickSize, travelActive ? Ice : Line, .22f * em);
         var midY = quickPos.Y + quickSize.Y * .5f;
         var quickCenter = quickPos.X + quickSize.X * .5f;
-        Icon(Glyph.Window, new(quickCenter - 2.26f * em, midY), em, tint);
-        var halfWidth = ImGui.CalcTextSize("隐藏全部").X * .5f;
-        Label(new(quickCenter + .76f * em - halfWidth, midY), "隐藏全部", tint, quickSize.X);
+        var halfWidth = ImGui.CalcTextSize(QuickWorldVisit.Title).X * .5f;
+        DrawWorldIcon(new(quickCenter - halfWidth - .26f * em, midY), em, travelActive ? Ice : tint);
+        Label(new(quickCenter + .76f * em - halfWidth, midY), QuickWorldVisit.Title, tint, quickSize.X);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(.8f * em));
-        try { ToolboxHelp.Inline(WindowHelpTopics.ToggleAll); }
+        try { ToolboxHelp.Inline(ToolboxHelp.WorldVisit); }
         finally { ImGui.PopStyleVar(); }
         if (!compact) Label(new(left + .55f * em, bottom - em * .97f), "v" + DisplayVersion, Muted, right - left);
     }
