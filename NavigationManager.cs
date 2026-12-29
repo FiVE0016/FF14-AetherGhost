@@ -157,7 +157,8 @@ internal sealed partial class NavigationManager : IDisposable
     internal NavigationBinding? Acquire(bool excludeNavex = false, bool excludeVnav = false, bool automatic = false)
     {
         if (disposed || !framework.IsInFrameworkUpdateThread) return null;
-        var engine = Poll(force: true).Select(automatic ? NavigationMode.PreferRealm : Mode, excludeNavex, excludeVnav);
+        var engine = Poll(force: true).SelectFor(automatic ? NavigationScene.Local : NavigationScene.Combat,
+            automatic ? NavigationMode.PreferRealm : Mode, excludeNavex, excludeVnav);
         NavigationBinding? binding = engine switch
         {
             NavigationEngine.Realm when realmPlugin != null => new(engine, realmPlugin, realm),
@@ -201,13 +202,22 @@ internal sealed class GroundLeg(NavigationManager navigation, Vector3? crystal, 
     private long deadline;
     private Vector3 start, destination;
     private bool triedNavex, triedVnav;
+    private long waitUntil;
     internal string Status { get; private set; } = "准备地面寻路。";
 
     internal GroundState Poll(long now, Vector3 position)
     {
         if (binding is not { } active)
         {
-            if (navigation.Poll(true).Yield) return Stop("其他导航正在工作，未接管。");
+            var ready = navigation.Poll(true);
+            if (ready.Yield) return Stop("其他导航正在工作，未接管。");
+            if (ready.WaitForGround(triedNavex, triedVnav))
+            {
+                if (waitUntil == 0) waitUntil = now + 45000;
+                if (now >= waitUntil) return Stop("等待地面网格超时，请检查本区寻路数据。");
+                Status = "正在生成本区地面网格，就绪后继续。";
+                return GroundState.Pending;
+            }
             if (navigation.Acquire(triedNavex, triedVnav, automatic: true) is not { } selected ||
                 selected.Engine == NavigationEngine.Realm) return GroundState.UseRealm;
             triedNavex |= selected.Engine == NavigationEngine.Navex;

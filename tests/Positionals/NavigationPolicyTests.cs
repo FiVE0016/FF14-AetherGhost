@@ -16,6 +16,24 @@ internal static class NavigationPolicyTests
               all.Select(VnavOnly) == Vnav, "preferred and explicit providers");
         check(!all.CanSubmit(Navex) && !all.CanSubmit(None), "observation cannot command movement");
         var ready = all with { Navex = idle };
+        check(ready.LocalTravel(49.99f, true) == Navex && ready.LocalTravel(50, true) == Realm &&
+            ready.LocalTravel(125, false) == Navex && ready.LocalTravel(37, true, true) == Realm &&
+            ready.SelectFor(NavigationScene.Combat) == Navex, "按路段和实际交通接口切换");
+        check(ready.SelectFor(NavigationScene.LongWalk, VnavOnly) == Vnav &&
+            ready.SelectFor(NavigationScene.Combat, RealmOnly) == Realm &&
+            ready.SelectFor(NavigationScene.LongWalk, excludeRealm: true) == Navex, "手选与失败引擎排除");
+        foreach (var engine in new[] { Navex, Vnav, Realm })
+        {
+            var one = new NavigationSnapshot(engine == Realm ? idle : default, engine == Vnav ? idle : default,
+                engine == Navex ? idle : default);
+            check(one.LocalTravel(2, engine == Realm) == engine && one.LocalTravel(600, engine == Realm) == engine &&
+                one.SelectFor(NavigationScene.Combat) == engine, "仅装一个引擎可短途、长途和战斗接近");
+            check(one.SelectFor(NavigationScene.Direct) == (engine == Vnav ? Vnav : None) &&
+                one.SelectFor(NavigationScene.Transport) == (engine == Realm ? Realm : None), "专属能力不能冒用");
+        }
+        check(new NavigationSnapshot(default, new(Loading), default).WaitForGround(false, false) &&
+            !new NavigationSnapshot(default, new(Loading), default).WaitForGround(false, true) &&
+            !ready.WaitForGround(false, false), "只等未尝试且正在加载的网格");
         check(ready.Select(PreferRealm) == Navex && ready.CanSubmit(Navex) &&
             ready.Select(PreferRealm, true, false) == Vnav && ready.Select(PreferRealm, true, true) == Realm,
             "Navex then vnavmesh then MappingTheRealm");
@@ -43,6 +61,8 @@ internal static class NavigationPolicyTests
                     occupied.Select(PreferRealm) == None && occupied.Select(RealmOnly) == None &&
                     occupied.Select(VnavOnly) == None, "foreign activity blocks every mode");
             }
+            check((ready with { Vnav = reserved }).LocalTravel(100, true) == None &&
+                  (ready with { Realm = reserved }).LocalTravel(10, false) == None, "不得绕过其他导航");
             check(!(all with { Realm = mine, Navex = reserved }).CanContinue(Realm, false, true) &&
                   !(all with { Realm = mine, Vnav = reserved }).CanContinue(Realm, false, true) &&
                   !(all with { Realm = reserved, Vnav = legacy }).CanContinue(Vnav, false, true),

@@ -37,6 +37,8 @@ internal sealed partial class FlagTravel : IDisposable
     private WeakReference<Delegate>? submittedEndpoint;
     private Task? route, stopping;
     private GroundLeg? ground;
+    private readonly Wayfinder.AetheryteTravel crystals;
+    private Wayfinder.AetheryteQuote? transfer;
     private ulong character;
     private uint world, territory, map;
     private Vector2 target;
@@ -49,7 +51,7 @@ internal sealed partial class FlagTravel : IDisposable
 
     internal FlagTravel(IDalamudPluginInterface pi, NavigationManager navigation, IFramework framework,
         IClientState client, IPlayerState player, IObjectTable objects, ICondition flags, IChatGui chat,
-        ICommandManager commands, IPluginLog log, ToolboxPreferences prefs, IDataManager data)
+        ICommandManager commands, IPluginLog log, ToolboxPreferences prefs, IDataManager data, IGameGui gui)
     {
         this.pi = pi;
         this.navigation = navigation;
@@ -63,6 +65,7 @@ internal sealed partial class FlagTravel : IDisposable
         this.log = log;
         this.prefs = prefs;
         this.data = data;
+        crystals = new(data, objects, client, flags, gui);
         path = pi.GetIpcSubscriber<uint, Vector3, float, bool, Dictionary<string, object>, Task>("MappingTheRealm.PathToArea");
         mine = pi.GetIpcSubscriber<bool>("MappingTheRealm.IsPathingForCaller");
         stop = pi.GetIpcSubscriber<Task>("MappingTheRealm.StopAsync");
@@ -138,25 +141,35 @@ internal sealed partial class FlagTravel : IDisposable
             client.TerritoryType == 0 || local == null;
         if (QuickWorldVisit.Manual(loading) is { } reason) { End($"已让出操作，{reason}。"); return; }
         if (flags[ConditionFlag.LoggingOut] || !loading && !client.IsLoggedIn ||
-            (route != null || ground != null) && player.ContentId != 0 && player.ContentId != character)
+            (route != null || ground != null || transfer != null) && player.ContentId != 0 && player.ContentId != character)
         { End("角色状态已变化。"); return; }
         if (now < next) return;
         next = now + 200;
         if (loading || local == null || player.ContentId == 0 || player.CurrentWorld.RowId == 0)
         {
-            if (route == null) End("请等待登录或换区完成。");
+            if (route == null && transfer == null) End("请等待登录或换区完成。");
             else Status = "正在换区，等待原行程继续。";
             return;
         }
-        if ((route != null || ground != null) && world != player.CurrentWorld.RowId) { End("服务器已变化。"); return; }
+        if ((route != null || ground != null || transfer != null) && world != player.CurrentWorld.RowId) { End("服务器已变化。"); return; }
         if (client.IsPvP || flags[ConditionFlag.InCombat] || flags[ConditionFlag.Unconscious] ||
             flags[ConditionFlag.BoundByDuty] || flags[ConditionFlag.BoundByDuty56] || flags[ConditionFlag.BoundByDuty95] ||
             flags[ConditionFlag.Crafting] || flags[ConditionFlag.Gathering] || flags[ConditionFlag.TradeOpen])
         { End("处于战斗、副本或其他受限状态。"); return; }
+        if (transfer is { } waiting)
+        {
+            if (client.TerritoryType == waiting.Origin) return;
+            if (client.TerritoryType != territory || CurrentMap() != map || !OriginalFlag())
+            { End("换区后旗标或地图层级已变化，未继续。"); return; }
+            if (flags[ConditionFlag.Casting] || flags[ConditionFlag.Occupied] || crystals.ConfirmPending) return;
+            transfer = null;
+            deadline = now + 900_000;
+            ground = new(navigation, null, target);
+        }
         if (ground != null)
         {
-            if (territory != client.TerritoryType || map != CurrentMap() || flags[ConditionFlag.Mounted] ||
-                flags[ConditionFlag.InFlight] || flags[ConditionFlag.Casting] || flags[ConditionFlag.OccupiedInEvent] ||
+            if (territory != client.TerritoryType || map != CurrentMap() ||
+                flags[ConditionFlag.InFlight] || flags[ConditionFlag.Diving] || flags[ConditionFlag.Casting] || flags[ConditionFlag.OccupiedInEvent] ||
                 flags[ConditionFlag.WatchingCutscene] || !OriginalFlag())
             { End("旗标、区域或角色状态已变化。"); return; }
             if (Arrived(territory, client.TerritoryType, target, local.Position))
@@ -260,17 +273,42 @@ internal sealed partial class FlagTravel : IDisposable
         target = new(pin.XFloat, pin.YFloat);
         if (map == CurrentMap() && Arrived(territory, client.TerritoryType, target, position))
         { End("已经在旗标附近。"); return; }
-        if (navigation.Poll(true).Yield) { End("其他导航正在工作或状态不明，未接管。"); return; }
-        if (!groundChecked && sameZone && map == CurrentMap() &&
-            !flags[ConditionFlag.Mounted] && !flags[ConditionFlag.InFlight] && !flags[ConditionFlag.Diving] &&
-            (!zone.Mount || navigation.VisitProvider == null ||
-                PreferWalking(navigation.VisitProvider, prefs.Current.FlagMount, Vector2.Distance(target, new(position.X, position.Z)))))
+        var snapshot = navigation.Poll(true);
+        if (snapshot.Yield) { End("其他导航正在工作或状态不明，未接管。"); return; }
+        var realm = navigation.VisitProvider;
+        var compatible = realm != null && pathGate.Handler is { } gate && FlagRoute.Accepts(realm, gate.Method) &&
+            pathGate.Matches(realm) && mineGate.Matches(realm) && stopGate.Matches(realm) &&
+            mineGate.Handler is Func<bool> && stopGate.Handler is Func<Task>;
+        var distance = Vector2.Distance(target, new(position.X, position.Z));
+        var surface = !flags[ConditionFlag.InFlight] && !flags[ConditionFlag.Diving];
+        var mounted = flags[ConditionFlag.Mounted];
+        var ride = zone.Mount && compatible && !PreferWalking(realm!, prefs.Current.FlagMount, distance);
+        if (!groundChecked && sameZone && map == CurrentMap() && surface && (!mounted || !compatible) &&
+            snapshot.LocalTravel(distance, compatible, ride) != NavigationEngine.Realm &&
+            (snapshot.CanSubmit(NavigationEngine.Navex) || snapshot.CanSubmit(NavigationEngine.Vnav) ||
+             snapshot.WaitForGround(false, false)))
         {
             character = player.ContentId;
             world = player.CurrentWorld.RowId;
             deadline = Environment.TickCount64 + 900_000;
             ground = new(navigation, null, target);
             Status = "核对旗标地面位置。";
+            return;
+        }
+        if (!sameZone && realm == null && surface && !mounted && zone.Map.RowId == map &&
+            snapshot.Select(NavigationMode.PreferRealm) is NavigationEngine.Navex or NavigationEngine.Vnav)
+        {
+            fare = prefs.Current.FlagFare;
+            var direct = FlagRoute.Direct(crystals.Read(), territory, target, fare);
+            if (direct == null) { End("没有符合费用设置的直达大水晶，其他跨区交通需要 MappingTheRealm。"); return; }
+            character = player.ContentId;
+            world = player.CurrentWorld.RowId;
+            if (!crystals.TryTeleport(direct, fare == FlagRoute.FreeOnly ? 0 : direct.Cost, out var reason))
+            { End(reason); return; }
+            transfer = direct;
+            deadline = Environment.TickCount64 + 90_000;
+            Status = reason;
+            chat.Print($"[机灵] {reason}");
             return;
         }
         if (PluginNotice.Missing(pi, PluginNeed.Realm) is { } notice) { End(notice); return; }
@@ -346,6 +384,7 @@ internal sealed partial class FlagTravel : IDisposable
     {
         Busy = cancel = false;
         route = stopping = null;
+        transfer = null;
         provider = null;
         submittedEndpoint = null;
         next = 0;

@@ -49,8 +49,23 @@ Check(game.Excel.GetSheet<Lumina.Excel.Sheets.Action>().GetRow(5).Name.ToString(
 Check(menu.Trim() == "跨界传送（前往其他服务器游玩）", "国服大水晶入口");
 Check(ordinary.Contains("“”") && alternate.Contains("“”") && alternate != ordinary, "确认提示模板");
 Check((int)StringArrayType.WorldTranslate == 118 && (int)NumberArrayType.WorldTranslate == 140, "世界菜单数组");
+var levels = game.Excel.GetSheet<Level>();
+var positions = WorldVisitMenu.HubPositions(levels);
+var markers = game.Excel.GetSubrowSheet<MapMarker>();
+Check(positions.Count == 3 && WorldVisitMenu.HubPositions([]).Count == 0, "静态寻路只接受三座主城水晶");
 foreach (var a in game.Excel.GetSheet<Aetheryte>().Where(x => x.RowId is 2 or 8 or 9))
+{
     Check(a.IsAetheryte && a.Territory.RowId == WorldVisitMenu.Territory(a.RowId), "主城大水晶");
+    Check(positions.TryGetValue(a.RowId, out var site) && float.IsFinite(site.Y) && site.Y != 0,
+        "远处水晶使用任务地点表的实际高度");
+    var map = a.Map.Value;
+    var pin = markers.GetRow(map.MapMarkerRange).Single(m => m.DataType == 3 && m.DataKey.RowId == a.RowId);
+    var location = new Vector2((pin.X - 1024) * 100f / map.SizeFactor - map.OffsetX,
+        (pin.Y - 1024) * 100f / map.SizeFactor - map.OffsetY);
+    Check(Vector2.Distance(location, new Vector2(site.X, site.Z)) < 4, "同区三维地点与独立地图标记吻合");
+    var row = levels.Single(l => l.Type == 12 && l.Object.RowId == a.RowId && l.Territory.RowId == a.Territory.RowId);
+    Check(!WorldVisitMenu.HubPositions([row, row, row]).ContainsKey(a.RowId), "重复地点不可猜测");
+}
 Check(WorldVisitMenu.Territory(0) == 0 && WorldVisitMenu.Territory(10) == 0, "拒绝其他水晶");
 Check(WorldVisitMenu.Near(new(10, 0, 0), 2), "水晶边缘");
 Check(!WorldVisitMenu.Near(new(10, 0, 2), 2), "拒绝超距");

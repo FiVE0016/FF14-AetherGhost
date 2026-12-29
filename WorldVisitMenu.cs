@@ -69,11 +69,40 @@ internal sealed unsafe partial class WorldVisitMenu(IGameGui gui, IObjectTable o
         return found;
     }
 
+    // The object table may not reach the far side of a city. Level supplies
+    // an approach point only. Interaction still needs a live object and range check.
+    private Dictionary<uint, Vector3>? hubPositions;
+
+    internal static Dictionary<uint, Vector3> HubPositions(IEnumerable<Level> levels)
+    {
+        const byte aetheryte = 12;
+        Dictionary<uint, Vector3> positions = [];
+        HashSet<uint> seen = [];
+        foreach (var row in levels)
+        {
+            if (row.Type != aetheryte) continue;
+            var id = row.Object.RowId;
+            var zone = Territory(id);
+            if (zone == 0 || row.Territory.RowId != zone) continue;
+            var point = new Vector3(row.X, row.Y, row.Z);
+            if (!seen.Add(id) || !float.IsFinite(point.LengthSquared()) || point == default)
+                positions.Remove(id);
+            else positions.Add(id, point);
+        }
+        return positions;
+    }
+
     internal bool TryHub(uint hub, out Vector3 position)
     {
-        var target = FindHub(hub);
-        position = target?.Position ?? default;
-        return target != null;
+        position = default;
+        if (Territory(hub) == 0 || client.TerritoryType != Territory(hub)) return false;
+        if (FindHub(hub) is { } target)
+        {
+            position = target.Position;
+            return true;
+        }
+        hubPositions ??= HubPositions(data.GetExcelSheet<Level>());
+        return hubPositions.TryGetValue(hub, out position);
     }
 
     internal bool InRange(uint hub) => FindHub(hub) is { } found && InRange(found);

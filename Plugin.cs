@@ -103,7 +103,7 @@ public sealed partial class Plugin : IDisposable
             }
             catch (Exception ex) { log.Warning("[快速跨服] 加载失败。{Reason}", DiagnosticPrivacy.Error(ex)); }
             try { navigation.Flag = new(pi, navigation, framework, clientState, playerState, objects, condition, chat, commands,
-                log, preferences, data); }
+                log, preferences, data, gameGui); }
             catch (Exception ex) { log.Warning("[前往旗标] 加载失败。{Reason}", DiagnosticPrivacy.Error(ex)); }
         }
         try

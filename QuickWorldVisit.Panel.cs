@@ -29,7 +29,7 @@ internal sealed partial class QuickWorldVisit
         ImGui.TextColored(ToolboxUi.Accent, $"当前 · {Name(here)}    原服 · {Name(home)}");
         ToolboxHelp.Inline(ToolboxHelp.WorldVisit);
         if (navigation?.VisitNotice(panel: true) is { } notice)
-            ImGui.TextWrapped($"跨区或骑乘前往大水晶时，{notice}已在水晶旁时可直接下马跨服。");
+            ImGui.TextWrapped($"同城可用 Navex 或 vnavmesh 步行。跨区直达所选水晶沿用旗标费用设置。其他交通需要 MTR。{notice}");
         ImGui.TextWrapped(status);
         if (saveIssue.Length > 0) ImGui.TextWrapped(saveIssue);
         if (!registered) ImGui.TextWrapped("跨服命令已被占用，仅可用本页面按钮。");

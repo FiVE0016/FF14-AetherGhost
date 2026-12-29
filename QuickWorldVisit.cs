@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Numerics;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.Command;
 using Dalamud.Plugin;
@@ -47,6 +48,8 @@ internal sealed partial class QuickWorldVisit : IDisposable
     private VisitWorld target;
     private Task? route;
     private GroundLeg? ground;
+    private readonly Wayfinder.AetheryteTravel crystals;
+    private Wayfinder.AetheryteQuote? transfer;
     private Assembly? provider;
     private long next, deadline, stable, requested;
     private VisitInputStamp visitInputs;
@@ -69,6 +72,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
         this.player = player;
         this.objects = objects;
         this.gui = gui;
+        crystals = new(data, objects, client, flags, gui);
         this.log = log;
         worlds = WorldVisitCatalog.Build(data.GetExcelSheet<World>());
         menu = new(gui, objects, player, client, flags, data, evaluator, worlds.Select(w => w.Name).ToHashSet(StringComparer.Ordinal));
@@ -193,7 +197,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
         next = now + 150;
         if (loading || player.ContentId == 0)
         {
-            if (route == null && !submitted && !menu.Submitted && !menu.DailyPending) { End("正在换区，请稍后再试。"); return; }
+            if (route == null && transfer == null && !submitted && !menu.Submitted && !menu.DailyPending) { End("正在换区，请稍后再试。"); return; }
             stable = 0;
             return;
         }
@@ -205,6 +209,15 @@ internal sealed partial class QuickWorldVisit : IDisposable
         { End("当前处于战斗、副本、剧情或受限状态。"); return; }
         if (!submitted && !menu.Submitted && !menu.DailyPending && player.CurrentWorld.RowId != source)
         { End("当前服务器已变化，停止之前的请求。"); return; }
+        if (transfer is { } direct)
+        {
+            if (now - requested >= 90_000) { End("等待直达大水晶超时，未重复传送。"); return; }
+            if (client.TerritoryType == direct.Origin) return;
+            if (client.TerritoryType != hub.Territory) { End("未到达所选大水晶区域。"); return; }
+            if (flags[ConditionFlag.Casting] || flags[ConditionFlag.Occupied] || crystals.ConfirmPending) return;
+            transfer = null;
+            requested = now;
+        }
         if (started)
         {
             var result = menu.Poll(now);
@@ -228,7 +241,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
         if (ground != null)
         {
             if (client.TerritoryType != hub.Territory || objects.LocalPlayer is not { } local ||
-                flags[ConditionFlag.Mounted] || flags[ConditionFlag.InFlight] || flags[ConditionFlag.Casting] ||
+                flags[ConditionFlag.Mounted] || flags[ConditionFlag.InFlight] || flags[ConditionFlag.Diving] || flags[ConditionFlag.Casting] ||
                 flags[ConditionFlag.OccupiedInEvent] || flags[ConditionFlag.WatchingCutscene])
             { End("同城步行状态已变化。"); return; }
             if (menu.InRange(hub.Id))
@@ -285,7 +298,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
             !gui.GetAddonByName("SelectYesno").IsNull && gui.GetAddonByName("SelectYesno").IsVisible)
         { End("请先结束当前读条、过场或交互。"); return; }
         if (client.TerritoryType == hub.Territory && menu.InRange(hub.Id) &&
-            !flags[ConditionFlag.Mounted] && !flags[ConditionFlag.InFlight])
+            !flags[ConditionFlag.Mounted] && !flags[ConditionFlag.InFlight] && !flags[ConditionFlag.Diving])
         {
             if (!menu.Begin(hub.Id, target.Id, now)) { End(menu.Status); return; }
             started = true;
@@ -299,33 +312,57 @@ internal sealed partial class QuickWorldVisit : IDisposable
             return;
         }
         if (now - requested > 5000) { End("跨服准备超时，请重新启动。"); return; }
-        if (client.TerritoryType == hub.Territory && !flags[ConditionFlag.Mounted] &&
-            !flags[ConditionFlag.InFlight] && menu.TryHub(hub.Id, out var crystal))
+        var canWalk = !flags[ConditionFlag.Mounted] && !flags[ConditionFlag.InFlight] && !flags[ConditionFlag.Diving];
+        if (client.TerritoryType == hub.Territory && canWalk && objects.LocalPlayer is { } actor &&
+            menu.TryHub(hub.Id, out var crystal) &&
+            snapshot.LocalTravel(Vector3.Distance(actor.Position, crystal), CanTravel(navigation.VisitProvider)) != NavigationEngine.Realm &&
+            (snapshot.CanSubmit(NavigationEngine.Navex) || snapshot.CanSubmit(NavigationEngine.Vnav) ||
+             snapshot.WaitForGround(false, false)))
         {
             ground = new(navigation, crystal, null);
             Stage("已核实本区大水晶，准备步行。");
             return;
         }
+        if (client.TerritoryType != hub.Territory && canWalk && navigation.VisitProvider == null &&
+            snapshot.Select(NavigationMode.PreferRealm) is NavigationEngine.Navex or NavigationEngine.Vnav)
+        {
+            var fare = prefs.Current.FlagFare;
+            var quote = FlagRoute.Direct(crystals.Read(), hub.Territory, default, fare, hub.Id);
+            if (quote == null) { End("没有符合费用设置的直达大水晶，其他跨区路线需要 MappingTheRealm。"); return; }
+            if (!crystals.TryTeleport(quote, fare == FlagRoute.FreeOnly ? 0 : quote.Cost, out var reason))
+            { End(reason); return; }
+            transfer = quote;
+            visitInputs = actions?.VisitInputs ?? visitInputs;
+            Stage(reason);
+            return;
+        }
         Launch();
     }
+
+    private bool CanTravel(Assembly? p) =>
+        p != null && pathGate.Matches(p) && mineGate.Matches(p) && stopGate.Matches(p) &&
+        mineGate.Handler is Func<bool> && stopGate.Handler is Func<Task> &&
+        pathGate.Handler?.Method.GetParameters() is { Length: 4 } args &&
+        args[3].ParameterType.FullName == "MappingTheRealm.Ipc.MovementOptions" &&
+        (client.TerritoryType != hub.Territory || FlagRoute.Compatible(p, args[3].ParameterType));
 
     private void Launch()
     {
         var p = navigation.VisitProvider;
-        if (p == null || !pathGate.Matches(p) || !mineGate.Matches(p) || !stopGate.Matches(p) ||
-            mineGate.Handler is not Func<bool> || stopGate.Handler is not Func<Task> ||
-            pathGate.Handler?.Method.GetParameters() is not { Length: 4 } args ||
-            args[3].ParameterType.FullName != "MappingTheRealm.Ipc.MovementOptions")
+        if (!CanTravel(p))
         {
             var reason = navigation.VisitNotice() ?? "MappingTheRealm 的寻路接口未就绪，请检查版本及加载状态。";
             End($"{reason}也可自行走到所选大水晶旁，下马后重试。");
             return;
         }
         provider = p;
-        route = path.InvokeFunc(hub.Territory, hub.Id, 0f, new()
-        {
-            ["QueueIfBusy"] = false, ["ReplaceOwnRoute"] = false, ["LandAndDismount"] = true
-        });
+        // The same-city shortcut was formerly a walk. Never turn it into
+        // an unrequested paid teleport, even when the provider allows one.
+        var trip = client.TerritoryType == hub.Territory
+            ? FlagRoute.Options(FlagRoute.FreeOnly, FlagRoute.Inherit, true)
+            : new Dictionary<string, object> { ["QueueIfBusy"] = false, ["ReplaceOwnRoute"] = false };
+        trip["LandAndDismount"] = true;
+        route = path.InvokeFunc(hub.Territory, hub.Id, 0f, trip);
         Observe(route);
         Stage($"MTR 正在前往{HubLabel(hub.Id)}大水晶，目的服为{target.Name}。");
     }
@@ -357,6 +394,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
         menu.Reset();
         lastTrace = "";
         target = default;
+        transfer = null;
         started = atHub = submitted = false;
         if (!disposed) chat.Print($"[机灵] {reason}");
     }

@@ -33,6 +33,7 @@ internal sealed partial class NavigationManager
         Row("MappingTheRealm", snapshot.Realm);
 
         ImGui.Separator();
+        ImGui.TextWrapped($"旗标和跨服大水晶 · 短途优先 Navex，其次 vnavmesh。{NavigationPolicy.LongDistance} 米起优先 MTR，只有一个引擎时用它走可达路段。");
         if (Flag is { } flag)
         {
             flag.DrawSettings();
@@ -76,7 +77,7 @@ internal sealed partial class NavigationManager
             approach == null ? "自动接近模块未加载。" :
             !preferences.Current.ApproachBlockedTarget ? "「战斗目标 → 视线受阻时自动接近」已关闭。" :
             snapshot.Yield ? "其他导航占用、暂停或状态未知，工具箱暂不发起移动。" :
-            snapshot.Select(Mode) switch
+            snapshot.SelectFor(NavigationScene.Combat, Mode) switch
             {
                 NavigationEngine.Navex => "自动接近首选 Navex。",
                 NavigationEngine.Realm => "自动接近可使用 MappingTheRealm。",

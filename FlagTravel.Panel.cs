@@ -86,7 +86,7 @@ internal sealed partial class FlagTravel
 
     internal void DrawSettings()
     {
-        PluginNotice.Draw(pi, PluginNeed.Realm, "跨区、骑乘或付费前往旗标");
+        PluginNotice.Draw(pi, PluginNeed.Realm, "非直达跨区、自动骑乘或飞行前往旗标");
         var em = ImGui.GetFontSize();
         var width = Math.Clamp(ImGui.GetContentRegionAvail().X - 8 * em, 4 * em, 15 * em);
         ImGui.BeginDisabled(Busy);

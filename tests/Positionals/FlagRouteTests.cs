@@ -10,6 +10,19 @@ internal sealed class FlagRouteTests
     internal static void Run(Assembly realm, Assembly toolkit, Dictionary<string, Type[]> contracts, Action<bool, string> check)
     {
         var route = toolkit.GetType("LocalToolkit.FlagRoute", true)!;
+        var quote = toolkit.GetType("Wayfinder.AetheryteQuote", true)!;
+        var pick = route.GetMethod("Direct", Static)!;
+        var offers = Array.CreateInstance(quote, 3);
+        object Offer(uint id, ushort zone, float x, uint price) =>
+            Activator.CreateInstance(quote, [id, (byte)0, zone, new Vector3(x, 0, 0), price, "测试", (ushort)128, 44u])!;
+        offers.SetValue(Offer(2, 132, 100, 0), 0);
+        offers.SetValue(Offer(3, 132, 10, 90), 1);
+        offers.SetValue(Offer(4, 130, 0, 0), 2);
+        object? Select(int fare, uint id = 0) => pick.Invoke(null, [offers, 132u, Vector2.Zero, fare, id]);
+        check(Select(0) == offers.GetValue(1) && Select(1) == offers.GetValue(0) &&
+            Select(2) == offers.GetValue(0), "无 MTR 按目的区、距离或费用选直达");
+        check(Select(2, 3) == null && Select(0, 3) == offers.GetValue(1) && Select(0, 4) == null &&
+            Select(3) == null, "不许付款、指定主城水晶和无效费用模式");
         var options = realm.GetType("MappingTheRealm.Ipc.MovementOptions", true)!;
         var config = realm.GetType("MappingTheRealm.MappingConfiguration", true)!;
         var signature = contracts["MappingTheRealm.PathToArea"];

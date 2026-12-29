@@ -16,6 +16,20 @@ internal static class FlagRoute
         _ => "不许付款",
     };
 
+    // Without a travel provider use just one native direct teleport. Never
+    // substitute a house or a different map layer. Recheck the live quote at dispatch.
+    internal static Wayfinder.AetheryteQuote? Direct(IEnumerable<Wayfinder.AetheryteQuote> quotes,
+        uint area, Vector2 target, int fare, uint hub = 0)
+    {
+        if (fare is < Fastest or > FreeOnly || area == 0 || !float.IsFinite(target.LengthSquared())) return null;
+        var eligible = quotes.Where(x => x.Territory == area && x.Origin != area && x.SubIndex == 0 &&
+            (hub == 0 || x.Id == hub) && (fare != FreeOnly || x.Cost == 0) &&
+            float.IsFinite(x.Position.LengthSquared()));
+        float Distance(Wayfinder.AetheryteQuote x) => Vector2.DistanceSquared(new(x.Position.X, x.Position.Z), target);
+        return (fare == Cheapest ? eligible.OrderBy(x => x.Cost).ThenBy(Distance)
+            : eligible.OrderBy(Distance).ThenBy(x => x.Cost)).ThenBy(x => x.Id).FirstOrDefault();
+    }
+
     internal static int ResolveMount(int mount, bool unlocked) =>
         mount > 0 && !unlocked ? Roulette : mount;
 
