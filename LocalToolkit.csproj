@@ -7,9 +7,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>LocalToolkit</AssemblyName>
     <RootNamespace>LocalToolkit</RootNamespace>
-    <Version>1.0.10.161</Version>
-    <AssemblyVersion>1.0.10.161</AssemblyVersion>
-    <FileVersion>1.0.10.161</FileVersion>
+    <Version>1.0.10.163</Version>
+    <AssemblyVersion>1.0.10.163</AssemblyVersion>
+    <FileVersion>1.0.10.163</FileVersion>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>

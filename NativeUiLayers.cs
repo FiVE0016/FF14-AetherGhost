@@ -12,13 +12,45 @@ internal static unsafe class NativeUiLayers
 
     // Use actual PreDraw callbacks, without relying on numeric index ranges.
     // On CN ordinary windows draw on layer 4. Lower layer numbers draw later.
-    internal const uint MapFront = 3, MapBack = 5;
+    internal const uint MapFront = 3, MapBack = 5, MapBehindHud = 6;
+
+    // Only try the extra layer after a proven conflict. Reject it for the
+    // lifetime of this addon if normal HUD draws repeatedly contradict it.
+    internal struct MinimapBackCheck
+    {
+        private int badFrames;
+        private bool verified;
+        internal bool Blocked { get; private set; }
+        internal void Reject() => Blocked = true;
+        internal void Pause() => badFrames = 0;
+        internal void Observe(bool reference, bool mapDrawn, bool conflict)
+        {
+            if (Blocked) return;
+            // Once this map has actually drawn behind the HUD, missing a
+            // callback is not evidence of an unusable layer. Only a new
+            // series of visibly conflicting draws can disprove that order.
+            if (!reference || verified && !mapDrawn) { Pause(); return; }
+            if (mapDrawn && !conflict)
+            {
+                verified = true;
+                Pause();
+            }
+            else if (++badFrames >= 3) Reject();
+        }
+    }
+
+    internal static bool MinimapShown(AtkUnitBase* map) =>
+        map->IsVisible && map->Alpha != 0 && map->UiFlagsHideCount == 0 && map->NumBlockingAddons == 0 &&
+        (map->VisibilityState & AtkUnitBaseVisibilityState.TransitionComplete) != 0 &&
+        (map->AppliedVisibilityState & AtkUnitBaseVisibilityState.Hide) == 0;
+
     internal struct MinimapFrame
     {
         private Unit target;
         private uint depth;
         private int sequence, map, first, last;
         internal ushort ReferenceDraw { get; private set; }
+        internal uint ReferenceDepth { get; private set; }
         internal bool HasMap(Unit unit, uint layer) => map != 0 && target == unit && depth == layer;
         internal bool HasReference => first != 0;
         internal void Consider(in MinimapFrame frame)
@@ -35,10 +67,14 @@ internal static unsafe class NativeUiLayers
                 depth = layer;
                 map = ++sequence;
             }
-            else if (layer == QuickPanelOrder.Normal)
+            else if (layer is QuickPanelOrder.Normal or MapBack)
             {
+                // Only ordinary HUD names have a listener. A hotbar may
+                // move to layer 5 without changing its identity.
                 last = ++sequence;
-                if (first == 0) first = last;
+                if (first != 0) return;
+                first = last;
+                ReferenceDepth = layer;
                 ReferenceDraw = draw;
             }
         }
@@ -49,9 +85,9 @@ internal static unsafe class NativeUiLayers
     }
 
     // A separate, weaker result for UI states with no complete PreDraw pair.
-    // Require both adjacent depth and the index direction observed on CN.
+    // Require both a managed depth and the index direction observed on CN.
     internal static bool MinimapIndexMatches(bool top, uint depth, ushort draw, uint otherDepth, ushort other) =>
-        otherDepth == QuickPanelOrder.Normal && depth == (top ? MapFront : MapBack) &&
+        otherDepth is QuickPanelOrder.Normal or MapBack && (top ? depth == MapFront : depth is MapBack or MapBehindHud) &&
         draw is > 0 and < ushort.MaxValue && other is > 0 and < ushort.MaxValue &&
         (top ? draw > other : draw < other);
 
@@ -103,19 +139,25 @@ internal static unsafe class NativeUiLayers
     }
 
     internal static bool MinimapPlacement(Span<AtkUnitList> layers, Unit map, uint depth,
-        bool top, bool gaugesBehind, out Move move, out Place destination, out bool placed)
+        bool top, bool gaugesBehind, out Move move, out Place destination, out bool placed,
+        bool allowBehindHud = true, bool frameConflict = false)
     {
         move = null!;
         destination = default;
         placed = false;
         Span<Unit> items = stackalloc Unit[256];
-        if (depth > MapBack ||
+        if (depth > MapBehindHud ||
             !LocateMinimap(layers, map, depth, out var source, out _) ||
             !TryBackLayer(source, depth, out var back) ||
             !MapList(ref layers[source], depth, map, items, out var count, out var position, out _) ||
             position < 0) return false;
         var original = Original(depth, items[..count], position);
-        var nextDepth = top ? MapFront : MapBack;
+        // The native layer-change call rejects same-layer neighbour requests.
+        // Keep the original HUD layer when possible. After a real conflict move
+        // the map alone one layer below, not the other HUDs sharing its layer.
+        var deeper = !top && allowBehindHud && (depth == MapBehindHud || depth == MapBack &&
+            (frameConflict || ConflictingPeer((AtkUnitBase*)map.Address, items[..count], false) != default));
+        var nextDepth = top ? MapFront : deeper ? MapBehindHud : MapBack;
         var target = (int)(nextDepth - back);
         if ((uint)target >= layers.Length ||
             !MapList(ref layers[target], nextDepth, map, items, out count, out var current, out var gauges) ||
@@ -154,8 +196,9 @@ internal static unsafe class NativeUiLayers
             var order = other->DrawOrderIndex;
             if (order is 0 or ushort.MaxValue || (top ? order <= index : order >= index)) continue;
             var name = other->Name;
-            if (name.StartsWith("JobHud"u8) || name.StartsWith("QuickPanel\0"u8)) continue;
-            if (other->WindowNode == null && !name.StartsWith("_ActionBar"u8) &&
+            if (name.StartsWith("JobHud"u8) || top && QuickPanelOrder.MatchesName(name)) continue;
+            if (other->WindowNode == null && !QuickPanelOrder.MatchesName(name) &&
+                !name.StartsWith("_MainCommand\0"u8) && !name.StartsWith("_ActionBar"u8) &&
                 !name.StartsWith("_ActionCross"u8) && !name.StartsWith("ChatLog"u8) &&
                 !name.StartsWith("_PartyList\0"u8) && !name.StartsWith("_ParameterWidget\0"u8) &&
                 !name.StartsWith("_TargetInfo"u8) && !name.StartsWith("AreaMap\0"u8)) continue;
@@ -175,7 +218,7 @@ internal static unsafe class NativeUiLayers
     internal static Move? ResumeMinimap(Span<AtkUnitList> layers, Unit target, uint depth, ushort parent,
         long[]? data, bool adoptLegacy)
     {
-        if (depth is not (MapFront or MapBack) ||
+        if (depth is not (MapFront or MapBack or MapBehindHud) ||
             !LocateMinimap(layers, target, depth, out var source, out _) ||
             !TryBackLayer(source, depth, out var offset)) return null;
         var regular = (int)(QuickPanelOrder.Normal - offset);
@@ -189,7 +232,7 @@ internal static unsafe class NativeUiLayers
         }
         // Upgrade from builds without a reload hand-off: this CN addon's native
         // layer is 4. Never invent original neighbour IDs, or adopt on Original.
-        if (!adoptLegacy || data != null) return null;
+        if (!adoptLegacy || data != null || depth == MapBehindHud) return null;
         return new("_NaviMap", target, new(QuickPanelOrder.Normal, default, default), regular, depth);
     }
 

@@ -86,7 +86,8 @@ internal static unsafe class NativeLayerTests
         frame = default;
         frame.Record(map, 5, 70, true);
         frame.Record(hud, 5, 78, false);
-        check(frame.AfterHud(map, 5) == null, "ignore special overlays, never join consecutive frames");
+        check(frame.AfterHud(map, 5) == false && frame.ReferenceDepth == 5,
+            "visible action bars can share layer 5 with the minimap");
         frame.Record(hud, 4, 194, false);
         check(frame.AfterHud(map, 5) == false, "layer 5 draws before the ordinary HUD");
         MinimapFrame sample = default;
@@ -98,6 +99,66 @@ internal static unsafe class NativeLayerTests
         check(sample.AfterHud(map, 5) == false && sample.AfterHud(map, 3) == null,
             "an incomplete tick cannot overwrite a complete frame or borrow a draw for another layer");
         check(frame.AfterHud(map, 3) == null, "missing or invalid native map draws are not success");
+        frame = default;
+        frame.Record(hud, 5, 73, false);
+        frame.Record(map, 5, 79, true);
+        frame.Record(new Unit(2, 2), 4, 131, false);
+        check(frame.HasReference && frame.HasMap(map, 5) && frame.AfterHud(map, 5) == null,
+            "a layer 4 HUD drawn later cannot hide a layer 5 conflict");
+        frame = default;
+        frame.Record(map, 6, 41, true);
+        frame.Record(hud, 5, 73, false);
+        frame.Record(new Unit(2, 2), 4, 131, false);
+        check(frame.AfterHud(map, 6) == false && MinimapIndexMatches(false, 6, 41, 5, 73) &&
+            MinimapIndexMatches(false, 6, 41, 4, 131) && !MinimapIndexMatches(false, 6, 86, 5, 73),
+            "the deeper placement must draw before both HUD layers");
+        MinimapBackCheck guard = default;
+        guard.Observe(true, false, false);
+        guard.Observe(true, true, true);
+        check(!guard.Blocked, "allow native layer and drawing to settle");
+        guard.Observe(true, true, false);
+        guard.Pause();
+        for (int i = 0; i < 100; ++i) guard.Observe(true, false, false);
+        check(!guard.Blocked, "a confirmed layer survives a cutscene with only other HUD callbacks");
+        guard.Observe(true, true, false);
+        guard.Observe(true, true, true);
+        guard.Observe(true, true, true);
+        guard.Pause();
+        guard.Observe(true, true, true);
+        check(!guard.Blocked, "hiding the HUD breaks a run of conflicting draws");
+        guard.Observe(true, true, true);
+        guard.Observe(true, true, true);
+        check(guard.Blocked, "three real conflicting draws still invalidate a verified layer");
+
+        guard = default;
+        guard.Observe(true, false, false);
+        guard.Observe(true, false, false);
+        guard.Pause();
+        guard.Observe(true, false, false);
+        guard.Observe(false, false, false);
+        guard.Observe(true, false, false);
+        guard.Observe(true, false, false);
+        check(!guard.Blocked, "a transition or missing HUD breaks initial failure counting");
+        guard.Observe(true, false, false);
+        check(guard.Blocked, "a first placement that never draws with visible HUD still falls back");
+
+        AtkUnitBase native = default;
+        native.Flags1A1 = 1;
+        native.Alpha = 255;
+        native.AppliedVisibilityState = native.VisibilityState =
+            AtkUnitBaseVisibilityState.Show | AtkUnitBaseVisibilityState.TransitionComplete;
+        check(MinimapShown(&native), "the visible minimap can be checked");
+        native.UiFlagsHideCount = 1;
+        check(!MinimapShown(&native), "HUD suppression cannot count as a failure");
+        native.UiFlagsHideCount = 0;
+        native.Alpha = 0;
+        check(!MinimapShown(&native), "fully transparent map is hidden");
+        native.Alpha = 255;
+        native.VisibilityState = AtkUnitBaseVisibilityState.Show;
+        check(!MinimapShown(&native), "the map is still fading in");
+        native.VisibilityState |= AtkUnitBaseVisibilityState.TransitionComplete;
+        native.AppliedVisibilityState = AtkUnitBaseVisibilityState.Hide;
+        check(!MinimapShown(&native), "a map hidden by the game cannot trigger fallback");
     }
 
     private static void CheckMinimap(Action<bool, string> check, int offset)
@@ -256,9 +317,42 @@ internal static unsafe class NativeLayerTests
             AtkUnitBaseVisibilityState.Show | AtkUnitBaseVisibilityState.TransitionComplete;
         "_ActionBar01\0"u8.CopyTo(edge.Name);
         check(MinimapPlacement(layers, target, 5, false, true, out _, out var align, out done) &&
-            !done && align.Layer == 5 && align.After.Id == edge.Id && align.Before == default,
-            "same-depth ordinary HUD drawing behind a bottom minimap needs a live anchor" + label);
+            !done && align.Layer == MapBehindHud && align.After == default && align.Before == default,
+            "same-depth HUD conflict changes layer without moving or renumbering siblings" + label);
+        "QuickPanel\0"u8.CopyTo(edge.Name);
+        check(MinimapPlacement(layers, target, 5, false, true, out _, out var underPanel, out done) &&
+            !done && underPanel.Layer == MapBehindHud, "the bottom map also yields to a visible quick panel" + label);
+        "_ActionBar01\0"u8.CopyTo(edge.Name);
+        ref var behind = ref layers[6 - offset];
+        behind.Count = 256;
+        check(!MinimapPlacement(layers, target, 5, false, true, out _, out _, out _),
+            "a full lower layer cannot accept the map" + label);
+        behind.Count = 0;
+        check(!MinimapPlacement(layers[..(6 - offset)], target, 5, false, true, out _, out _, out _),
+            "a missing lower layer is never indexed" + label);
+        back.Entries[4] = default;
+        behind.Entries[0] = &map;
+        behind.Count = 1;
+        map.Flags198 = 6u << 16;
+        map.DrawOrderIndex = 40;
+        var deeper = owned with { DestinationDepth = 6 };
+        check(MinimapPlacement(layers, target, 6, false, true, out _, out _, out done) && done &&
+            MinimapPlacement(layers, target, 6, true, true, out _, out var raisedAgain, out done) &&
+            !done && raisedAgain.Layer == 3, "stay below HUD without oscillating and allow switching to top" + label);
+        check(MinimapPlacement(layers, target, 6, false, true, out _, out var retreat, out done, false) &&
+            !done && retreat.Layer == 5, "unverified deeper layer falls back to the normal bottom" + label);
+        check(ResumeMinimap(layers, target, 6, 31, PackMinimap(deeper, 31), false) == deeper &&
+            ResumeMinimap(layers, target, 6, 31, null, true) == null &&
+            MinimapRestore(layers, deeper, out var original) && original == saved.OriginalPlace,
+            "deep placement survives reload with original neighbours and never adopts an unowned layer" + label);
+        behind.Entries[0] = default;
+        behind.Count = 0;
+        back.Entries[4] = &map;
+        map.Flags198 = 5u << 16;
+        map.DrawOrderIndex = 88;
         edge.DrawOrderIndex = 92;
+        check(MinimapPlacement(layers, target, 5, false, true, out _, out var proven, out done, true, true) &&
+            !done && proven.Layer == MapBehindHud, "observed draw order takes priority over cached indexes" + label);
         check(MinimapPlacement(layers, target, 5, false, true, out _, out _, out done) && done,
             "no repeated moves after real order is correct" + label);
         edge.DrawOrderIndex = 76;
