@@ -104,17 +104,27 @@ internal static unsafe class NativeLayerTests
         frame.Record(map, 6, 41, true);
         frame.Record(hud, 5, 73, false);
         frame.Record(new Unit(2, 2), 4, 131, false);
-        check(frame.AfterHud(map, 6) == false, "the old deeper layer precedes both HUD layers");
+        check(frame.AfterHud(map, 6) == false && !frame.EarlierHud(map, 6),
+            "the old deeper layer precedes both HUD layers");
         frame = default;
         frame.Record(map, 12, 0, true);
         check(frame.HasMap(map, 12) && !frame.HasReference, "a first draw needs no other HUD present");
+        frame = default;
+        frame.Record(hud, 4, 201, false);
+        frame.Record(map, 12, 10, true);
+        frame.Record(new Unit(32, 32), 5, 204, false);
+        check(frame.EarlierHud(map, 12) && !frame.EarlierHud(map, 5) &&
+            !frame.EarlierHud(new Unit(53, 54), 12), "actual draw order can differ from cached indices");
 
         AtkUnitBase native = default;
         native.Flags1A1 = 1;
         native.Alpha = 255;
         native.AppliedVisibilityState = native.VisibilityState =
             AtkUnitBaseVisibilityState.Show | AtkUnitBaseVisibilityState.TransitionComplete;
-        check(MinimapShown(&native), "the visible minimap can be checked");
+        check(MinimapShown(&native) && !MinimapShown(null), "only a live visible minimap can be checked");
+        native.NumBlockingAddons = 1;
+        check(!MinimapShown(&native), "a blocked HUD must not trigger a rewrite");
+        native.NumBlockingAddons = 0;
         native.UiFlagsHideCount = 1;
         check(!MinimapShown(&native), "HUD suppression cannot count as a failure");
         native.UiFlagsHideCount = 0;
@@ -264,9 +274,24 @@ internal static unsafe class NativeLayerTests
         front.Entries[1] = default;
         back.Entries[4] = &map;
         map.Flags198 = floor << 16;
+        check(!FirstOnFloor(layers, target, floor), "displaced minimap triggers a full check" + label);
         check(MinimapPlacement(layers, target, floor, false, out _, out bottom, out done) && !done &&
             bottom.After.Id == gauge.Id && bottom.Before == default, "last layer alone is not first position" + label);
         back.Entries[4] = &gauge;
+        back.Entries[0] = &map;
+        check(FirstOnFloor(layers, target, floor) && !FirstOnFloor(layers, target, 4) &&
+            !FirstOnFloor(layers, target with { Id = 2 }, floor) &&
+            !FirstOnFloor(layers, target with { Address = (nint)(&raised) }, floor),
+            "fast path validates depth, address and live minimap ID" + label);
+        back.Count = 257;
+        check(!FirstOnFloor(layers, target, floor), "an invalid list cannot confirm the floor" + label);
+        back.Count = 6;
+        back.Entries[0] = default;
+        back.Entries[1] = &map;
+        check(!FirstOnFloor(layers, target, floor) &&
+            MinimapPlacement(layers, target, floor, false, out _, out _, out done) && done,
+            "a transient head slot falls back to validation without moving the minimap" + label);
+        back.Entries[1] = default;
         back.Entries[0] = &map;
         check(MinimapPlacement(layers, target, floor, false, out _, out _, out done) && done,
             "already in the first slot of the final list" + label);

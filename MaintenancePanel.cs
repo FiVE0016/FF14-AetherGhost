@@ -170,6 +170,7 @@ internal static partial class MaintenancePanel
                 try
                 {
                     minimap.Preferences.Update(c => c.MinimapOrder = mode);
+                    minimap.PublishPreference();
                     minimapSaveError = null;
                 }
                 catch (Exception ex) { minimapSaveError = $"小地图设置保存失败。{DiagnosticPrivacy.Error(ex)}"; }
@@ -185,6 +186,7 @@ internal static partial class MaintenancePanel
             }
             finally { ImGui.EndDisabled(); }
             ToolboxHelp.Inline(ToolboxHelp.MinimapOrder);
+            ImGui.TextWrapped("德瑞捷的战术小地图和局内独立雷达跟随这里的设置。");
             ImGui.TextWrapped(minimapSaveError ?? minimap?.Status ?? "小地图层级未加载。");
         });
 

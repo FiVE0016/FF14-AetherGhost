@@ -14,9 +14,7 @@ internal sealed class MinimapLayerModule : IDisposable
 {
     private const string Name = "_NaviMap";
     private const string RestoreKey = "LocalToolkit.Minimap.Restore.v1";
-    private const string OrderKey = "LocalToolkit.Minimap.Order.v1";
     private long[]? carry = AppDomain.CurrentDomain.GetData(RestoreKey) as long[];
-    private bool announced;
     private bool firstMap = true;
     private const string Native = "由游戏管理原生小地图的显示顺序。";
     private readonly IFramework framework;
@@ -26,16 +24,17 @@ internal sealed class MinimapLayerModule : IDisposable
     private readonly IPluginLog log;
     private Move? owned;
     private MinimapLayer mode;
-    private long nextCheck;
+    private long nextCheck, nextAudit, nextWrite;
     private int failures;
     private bool disposed;
     private string? reported;
     private Unit observed;
-    private MinimapFrame drawing, sample;
+    private ushort observedParent;
+    private MinimapFrame drawing;
     private static readonly string[] References = [Name, "ChatLog", "ChatLogPanel_0", "_ActionBar", "_PartyList",
         "_ActionBar01", "_ActionBar02", "_ActionBar03", "_ActionBar04", "_ActionBar05", "_ActionBar06",
         "_ActionBar07", "_ActionBar08", "_ActionBar09", "_ActionCross", "_ParameterWidget", "_MainCommand", "_TargetInfo",
-        QuickPanelOrder.AddonName];
+        "AreaMap", "Inventory", "Character", "Journal", QuickPanelOrder.AddonName];
     internal ToolboxPreferences Preferences { get; }
     internal string Status { get; private set; } = Native;
 
@@ -51,15 +50,44 @@ internal sealed class MinimapLayerModule : IDisposable
         try
         {
             lifecycle.RegisterListener(AddonEvent.PreFinalize, Name, OnFinalize);
+            lifecycle.RegisterListener(AddonEvent.PostSetup, Name, OnReady);
+            lifecycle.RegisterListener(AddonEvent.PostShow, Name, OnReady);
             lifecycle.RegisterListener(AddonEvent.PreDraw, References, OnDraw);
+            mode = Preferences.Current.MinimapOrder;
+            PublishPreference();
             framework.Update += Update;
         }
         catch
         {
+            MinimapLayerLink.Clear();
             lifecycle.UnregisterListener(OnFinalize);
+            lifecycle.UnregisterListener(OnReady);
             lifecycle.UnregisterListener(OnDraw);
             throw;
         }
+    }
+
+    // The options panel can publish immediately. Only the framework update
+    // owns native placement, even if the setting changes during a draw.
+    internal void PublishPreference()
+    {
+        if (disposed) return;
+        MinimapLayerLink.Publish(Preferences.Current.MinimapOrder switch
+        {
+            MinimapLayer.Top => 3,
+            MinimapLayer.Bottom => 5,
+            _ => 4,
+        });
+    }
+
+    private void OnReady(AddonEvent evt, AddonArgs args) => Recheck();
+
+    private void Recheck()
+    {
+        drawing = default;
+        reported = null;
+        failures = 0;
+        nextCheck = nextAudit = nextWrite = 0;
     }
 
     private unsafe void OnDraw(AddonEvent evt, AddonArgs args)
@@ -76,43 +104,31 @@ internal sealed class MinimapLayerModule : IDisposable
         if (owned?.Target.Address == args.Addon.Address || carry is { Length: 10 } && carry[0] == (long)args.Addon.Address)
             Remember(null);
         observed = default;
-        drawing = sample = default;
-        reported = null;
-        failures = 0;
-        nextCheck = 0;
+        Recheck();
     }
 
     private void Update(IFramework sender)
     {
         if (disposed || sender.IsFrameworkUnloading) return;
-        // A check only runs every 300 ms. Keep one complete intervening frame,
-        // never merge draws from two frames even if the game skips a HUD pass.
-        if (mode == MinimapLayer.Bottom) sample = drawing;
-        else sample.Consider(drawing);
-        drawing = default;
         var requested = Preferences.Current.MinimapOrder;
-        if (!announced || mode != requested)
+        if (mode != requested)
         {
             mode = requested;
-            announced = true;
-            AppDomain.CurrentDomain.SetData(OrderKey, mode == MinimapLayer.Top ? 3 : mode == MinimapLayer.Bottom ? 5 : 4);
-            sample = default;
-            reported = null;
-            failures = 0;
-            nextCheck = 0;
+            PublishPreference();
+            Recheck();
         }
+        // Keep the previous frame intact. Never combine separate HUD passes.
+        var frame = drawing;
+        drawing = default;
         if (mode == MinimapLayer.Original && owned == null && carry == null) { Status = Native; return; }
         var now = Environment.TickCount64;
         if (now < nextCheck) return;
-        if (failures > 3) failures = 0;
-        nextCheck = now + (mode == MinimapLayer.Bottom ? 100 : 300);
-        var frame = sample;
-        sample = default;
-        try { Refresh(mode, frame); }
+        nextCheck = mode == MinimapLayer.Original ? now + 200 : 0;
+        try { Refresh(mode, now, frame); }
         catch (Exception ex)
         {
-            nextCheck = now + 30000;
-            Status = "小地图层级暂时不可用，30 秒后重试。";
+            nextCheck = now + 1500;
+            Status = "小地图层级暂时不可用，稍后自动重试。";
             log.Warning("小地图层级调整暂停。{Error}", DiagnosticPrivacy.Error(ex));
         }
     }
@@ -126,6 +142,8 @@ internal sealed class MinimapLayerModule : IDisposable
 
     private void Wait(string reason)
     {
+        nextAudit = nextWrite = 0;
+        failures = 0;
         Status = reason;
         if (reported == reason) return;
         reported = reason;
@@ -145,7 +163,7 @@ internal sealed class MinimapLayerModule : IDisposable
             map->ParentId, map->HostId, referenceDepth, referenceDraw, status);
     }
 
-    private unsafe void Refresh(MinimapLayer requested, MinimapFrame frame = default)
+    private unsafe void Refresh(MinimapLayer requested, long now, MinimapFrame frame = default)
     {
         if (!client.IsLoggedIn)
         {
@@ -163,18 +181,24 @@ internal sealed class MinimapLayerModule : IDisposable
             return;
         }
         var map = gameGui.GetAddonByName(Name);
-        if (map.IsNull || !map.IsReady || map.Id == 0 || map.Name != Name)
+        var addon = (AtkUnitBase*)map.Address;
+        if (map.IsNull || !map.IsReady || map.Id == 0 || !addon->Name.StartsWith("_NaviMap\0"u8))
         {
             Wait("等待原生小地图就绪。");
             return;
         }
         var target = new Unit(map.Address, map.Id);
-        var addon = (AtkUnitBase*)map.Address;
-        if (observed != target)
+        if (observed != target || observedParent != addon->ParentId)
         {
+            // A setup event can precede list registration. Keep the saved
+            // restore position until the live unit has settled into one list.
+            if (!LocateMinimap(manager->DepthLayers, target, addon->DepthLayer, out var source, out _) ||
+                !JobGaugeOrder.TryBackLayer(source, addon->DepthLayer, out _))
+            { Wait("等待原生小地图加入界面列表。"); return; }
             observed = target;
-            failures = 0;
-            reported = null;
+            observedParent = addon->ParentId;
+            Recheck();
+            frame = default;
             var previous = ResumeMinimap(manager->DepthLayers, target, addon->DepthLayer, addon->ParentId, carry,
                 firstMap && requested != MinimapLayer.Original);
             firstMap = false;
@@ -191,9 +215,19 @@ internal sealed class MinimapLayerModule : IDisposable
         if (requested == MinimapLayer.Original)
         {
             if (owned == null) { Status = Native; return; }
-            if (AtkUnitManager.MemberFunctionPointers.SetAddonDepthLayerAndOrder != null &&
-                MinimapRestore(manager->DepthLayers, owned, out var prior) &&
-                manager->SetAddonDepthLayerAndOrder(addon, prior.Layer, prior.Before.Id, prior.After.Id))
+            if (!MinimapRestore(manager->DepthLayers, owned, out var prior))
+            {
+                Report("待还原", "等待恢复小地图原有的层级和邻居。", manager, addon);
+                return;
+            }
+            var restored = AtkUnitManager.MemberFunctionPointers.SetAddonDepthLayerAndOrder != null &&
+                manager->SetAddonDepthLayerAndOrder(addon, prior.Layer, prior.Before.Id, prior.After.Id);
+            if (!restored && observed == target && owned is { } current && current.DestinationDepth != prior.Layer &&
+                AtkUnitManager.MemberFunctionPointers.SetAddonDepthLayer != null &&
+                MinimapRestore(manager->DepthLayers, current, out _))
+                restored = manager->SetAddonDepthLayer(target.Id, prior.Layer);
+            if (observed != target) return;
+            if (restored)
             {
                 Remember(null);
                 Report("还原", Native, manager, addon);
@@ -202,11 +236,16 @@ internal sealed class MinimapLayerModule : IDisposable
             return;
         }
 
-        if (gameGui.GameUiHidden) { Wait("等待原生小地图显示。"); return; }
+        if (gameGui.GameUiHidden || !map.IsVisible || !MinimapShown(addon))
+        { Wait("等待原生小地图显示。"); return; }
         bool top = requested == MinimapLayer.Top;
         var depth = addon->DepthLayer;
         var changing = (manager->Flags & AtkUnitManagerFlags.UnitListsChanged) != 0;
-        if (!map.IsVisible || !top && !MinimapShown(addon)) { Wait("等待原生小地图显示。"); return; }
+        // Detect displacement on every update. A stable bottom needs only
+        // the live list head; the full audit and status text are rate-limited.
+        if (now < nextAudit && (top
+            ? depth == MapFront && !changing
+            : FirstOnFloor(manager->DepthLayers, target, depth))) return;
         if (reported == null) Report("初始", "核对当前顺序。", manager, addon);
         if (!MinimapPlacement(manager->DepthLayers, target, depth, top, out var move,
             out var destination, out var placed))
@@ -217,20 +256,26 @@ internal sealed class MinimapLayerModule : IDisposable
         if (placed)
         {
             failures = 0;
+            nextWrite = 0;
             if (!top)
             {
-                if (!frame.HasMap(target, depth))
+                if (changing || !frame.HasMap(target, depth))
                 {
-                    Report("置底待绘制", "小地图已在最底层首位，等待显示。", manager, addon);
+                    nextAudit = now + 50;
+                    Report("置底待绘制", "小地图已在最底层首位，等待完整绘制。", manager, addon);
                     return;
                 }
                 var audit = InspectFloor(manager->DepthLayers, addon);
-                var stage = audit.Earlier > 0 ? "置底绘序待核对" :
+                var earlyHud = frame.EarlierHud(target, depth);
+                nextAudit = now + (earlyHud || audit.Earlier > 0 ? 100 : 500);
+                var stage = earlyHud || audit.Earlier > 0 ? "置底绘序待核对" :
                     audit.Later == 0 || audit.Unknown > 0 ? "置底位置已核对" : "置底绘序已核对";
-                Status = $"原生第 {depth} 层首位。晚于小地图绘制 {audit.Later}，早于 {audit.Earlier}，绘序不明 {audit.Unknown}。";
-                if (stage != reported) Report(stage, Status, manager, addon);
+                Status = $"原生第 {depth} 层首位。晚于小地图绘制 {audit.Later}，早于 {audit.Earlier}，绘序不明 {audit.Unknown}。" +
+                    (earlyHud ? "同帧有界面先于小地图绘制，正在复核。" : "");
+                if (stage != reported) Report(stage, Status, manager, addon, frame.ReferenceDepth, frame.ReferenceDraw);
                 return;
             }
+            nextAudit = now + (changing ? 50 : 200);
             if (changing)
             {
                 if (reported != "已核对") Report("待刷新", "等待游戏刷新绘制顺序。", manager, addon);
@@ -263,13 +308,10 @@ internal sealed class MinimapLayerModule : IDisposable
             Report("等待同层刷新", "等待游戏重排后复核。", manager, addon);
             return;
         }
-        if (failures >= 3)
-        {
-            failures = 4;
-            nextCheck = Environment.TickCount64 + 10000;
-            Report("暂缓", "小地图未能保持指定顺序，10 秒后重新核对。", manager, addon);
-            return;
-        }
+        // Rate-limit repeated rejected writes only. A successful reordering
+        // is eligible for verification on the very next framework tick.
+        if (now < nextWrite) return;
+        nextAudit = 0;
         var snapshot = owned == null ? move : owned with { DestinationDepth = destination.Layer };
         var canMove = AtkUnitManager.MemberFunctionPointers.SetAddonDepthLayer != null;
         var canPlace = AtkUnitManager.MemberFunctionPointers.SetAddonDepthLayerAndOrder != null;
@@ -281,7 +323,8 @@ internal sealed class MinimapLayerModule : IDisposable
         // minimap, via its adjacent list, before this framework update ends.
         // Re-read both lists after changing layers; never reuse a stale peer.
         if (!top && depth == destination.Layer && (!accepted || failures != 0) &&
-            canMove && canPlace && observed == target)
+            canMove && canPlace && observed == target &&
+            MinimapPlacement(manager->DepthLayers, target, depth, false, out _, out _, out var settled) && !settled)
         {
             var layers = manager->DepthLayers;
             if (layers.Length > 1 && layers[^2].Count < layers[^2].Entries.Length &&
@@ -294,7 +337,8 @@ internal sealed class MinimapLayerModule : IDisposable
             }
         }
         if (accepted && observed == target) Remember(snapshot, addon->ParentId);
-        ++failures;
+        failures = Math.Min(failures + 1, 3);
+        nextWrite = failures >= 3 ? now + 150 : 0;
         if (observed == target)
             Report((byId ? "跨层" : "按邻居排序") + (accepted ? "已提交" : "被拒绝"),
                 accepted ? $"等待核对第 {destination.Layer} 层的实际位置。" : "游戏暂未接受调整，将重新核对。", manager, addon);
@@ -319,8 +363,9 @@ internal sealed class MinimapLayerModule : IDisposable
 
     private void Restore()
     {
-        if (owned == null || framework.IsFrameworkUnloading) return;
-        try { Refresh(MinimapLayer.Original); }
+        if (carry == null || framework.IsFrameworkUnloading ||
+            !ReferenceEquals(carry, AppDomain.CurrentDomain.GetData(RestoreKey))) return;
+        try { Refresh(MinimapLayer.Original, Environment.TickCount64); }
         catch (Exception ex) { log.Warning("小地图顺序恢复失败。{Error}", DiagnosticPrivacy.Error(ex)); }
     }
 
@@ -328,17 +373,18 @@ internal sealed class MinimapLayerModule : IDisposable
     {
         if (disposed) return;
         disposed = true;
-        if (announced) AppDomain.CurrentDomain.SetData(OrderKey, null);
+        MinimapLayerLink.Clear();
         framework.Update -= Update;
         try
         {
             lifecycle.UnregisterListener(OnFinalize);
+            lifecycle.UnregisterListener(OnReady);
             lifecycle.UnregisterListener(OnDraw);
         }
         finally
         {
             if (framework.IsInFrameworkUpdateThread) Restore();
-            else if (!framework.IsFrameworkUnloading && owned != null) _ = framework.RunOnFrameworkThread(Restore);
+            else if (!framework.IsFrameworkUnloading && carry != null) _ = framework.RunOnFrameworkThread(Restore);
         }
     }
 }

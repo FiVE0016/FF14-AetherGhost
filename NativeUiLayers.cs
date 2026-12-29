@@ -16,7 +16,7 @@ internal static unsafe class NativeUiLayers
     internal const uint MapFront = 3;
 
     internal static bool MinimapShown(AtkUnitBase* map) =>
-        map->IsVisible && map->Alpha != 0 && map->UiFlagsHideCount == 0 && map->NumBlockingAddons == 0 &&
+        map != null && map->IsVisible && map->Alpha != 0 && map->UiFlagsHideCount == 0 && map->NumBlockingAddons == 0 &&
         (map->VisibilityState & AtkUnitBaseVisibilityState.TransitionComplete) != 0 &&
         (map->AppliedVisibilityState & AtkUnitBaseVisibilityState.Hide) == 0;
 
@@ -29,6 +29,7 @@ internal static unsafe class NativeUiLayers
         internal uint ReferenceDepth { get; private set; }
         internal bool HasMap(Unit unit, uint layer) => map != 0 && target == unit && depth == layer;
         internal bool HasReference => first != 0;
+        internal bool EarlierHud(Unit unit, uint layer) => HasMap(unit, layer) && first != 0 && first < map;
         internal void Consider(in MinimapFrame frame)
         {
             if (frame.HasReference && (frame.map != 0 || map == 0) || !HasReference) this = frame;
@@ -132,6 +133,19 @@ internal static unsafe class NativeUiLayers
             }
         }
         return source >= 0;
+    }
+
+    // The steady-state check reads only the current list head. A miss is not
+    // permission to write: MinimapPlacement must still validate all identities,
+    // transient slots and the actual zero/one-based depth mapping.
+    internal static bool FirstOnFloor(Span<AtkUnitList> layers, Unit map, uint depth)
+    {
+        if (layers.IsEmpty || map.Id == 0 || map.Address == 0 ||
+            !TryBackLayer(layers.Length - 1, depth, out _)) return false;
+        ref var floor = ref layers[^1];
+        if (floor.Count == 0 || floor.Count > floor.Entries.Length) return false;
+        var first = floor.Entries[0].Value;
+        return (nint)first == map.Address && first->Id == map.Id && first->DepthLayer == depth;
     }
 
     internal static bool MinimapPlacement(Span<AtkUnitList> layers, Unit map, uint depth,
