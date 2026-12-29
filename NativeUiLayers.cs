@@ -10,10 +10,9 @@ internal static unsafe class NativeUiLayers
 {
     internal sealed record Move(string Name, Unit Target, Place OriginalPlace, int OriginalLayerIndex, uint DestinationDepth);
 
-    // On CN the native lists draw from highest depth to lowest. "Top" still
-    // targets the foreground HUD; "Bottom" always owns the first slot of the
-    // final native list. Neither the number of HUDs nor a conflict selects it.
-    internal const uint MapFront = 3;
+    // The two physical endpoints are independent of the preference protocol.
+    // DrawOrderIndex and lifecycle callback order do not establish visual stacking.
+    internal const uint DepthThree = 3;
 
     internal static bool MinimapShown(AtkUnitBase* map) =>
         map != null && map->IsVisible && map->Alpha != 0 && map->UiFlagsHideCount == 0 && map->NumBlockingAddons == 0 &&
@@ -61,14 +60,9 @@ internal static unsafe class NativeUiLayers
             map > last ? true : map < first ? false : null;
     }
 
-    internal static bool TopIndexMatches(uint depth, ushort draw, uint otherDepth, ushort other) =>
-        otherDepth is QuickPanelOrder.Normal or 5 && depth == MapFront &&
-        draw is > 0 and < ushort.MaxValue && other is > 0 and < ushort.MaxValue && draw > other;
-
-    // Audit every native layer after placement. A missing drawing pass or a
-    // stale index is not a reason to raise the map back to an ordinary layer.
-    internal readonly record struct FloorAudit(int Later, int Earlier, int Unknown);
-    internal static FloorAudit InspectFloor(Span<AtkUnitList> layers, AtkUnitBase* map)
+    // Diagnostics only. No observed window or drawing index can veto placement.
+    internal readonly record struct IndexAudit(int Later, int Earlier, int Unknown);
+    internal static IndexAudit InspectIndices(Span<AtkUnitList> layers, AtkUnitBase* map)
     {
         int later = 0, earlier = 0, unknown = 0;
         var index = map->DrawOrderIndex;
@@ -135,17 +129,23 @@ internal static unsafe class NativeUiLayers
         return source >= 0;
     }
 
-    // The steady-state check reads only the current list head. A miss is not
-    // permission to write: MinimapPlacement must still validate all identities,
-    // transient slots and the actual zero/one-based depth mapping.
-    internal static bool FirstOnFloor(Span<AtkUnitList> layers, Unit map, uint depth)
+    // A miss only requests full validation. A hidden or sparse slot cannot
+    // cause a native write without MinimapPlacement checking both live lists.
+    internal static bool AtMinimapEndpoint(Span<AtkUnitList> layers, Unit map, uint depth, bool top)
     {
-        if (layers.IsEmpty || map.Id == 0 || map.Address == 0 ||
-            !TryBackLayer(layers.Length - 1, depth, out _)) return false;
-        ref var floor = ref layers[^1];
-        if (floor.Count == 0 || floor.Count > floor.Entries.Length) return false;
-        var first = floor.Entries[0].Value;
-        return (nint)first == map.Address && first->Id == map.Id && first->DepthLayer == depth;
+        if (layers.IsEmpty || map.Id == 0 || map.Address == 0) return false;
+        if (top)
+            return TryBackLayer(layers.Length - 1, depth, out _) && AtEdge(ref layers[^1], map, depth, true);
+        return depth == DepthThree &&
+            (layers.Length > 3 && AtEdge(ref layers[3], map, depth, false) ||
+             layers.Length > 2 && AtEdge(ref layers[2], map, depth, false));
+    }
+
+    private static bool AtEdge(ref AtkUnitList layer, Unit map, uint depth, bool first)
+    {
+        if (layer.Count == 0 || layer.Count > layer.Entries.Length) return false;
+        var unit = layer.Entries[first ? 0 : layer.Count - 1].Value;
+        return (nint)unit == map.Address && unit->Id == map.Id && unit->DepthLayer == depth;
     }
 
     internal static bool MinimapPlacement(Span<AtkUnitList> layers, Unit map, uint depth,
@@ -160,56 +160,20 @@ internal static unsafe class NativeUiLayers
             !MapList(ref layers[source], depth, map, items, out var count, out var position) ||
             position < 0) return false;
         var original = Original(depth, items[..count], position);
-        var target = top ? (int)(MapFront - offset) : layers.Length - 1;
+        var target = top ? layers.Length - 1 : (int)(DepthThree - offset);
         var nextDepth = (uint)target + offset;
         if ((uint)target >= layers.Length ||
             !MapList(ref layers[target], nextDepth, map, items, out count, out var current) ||
             source != target && (layers[target].Count >= items.Length || current >= 0)) return false;
         var list = items[..count];
-        if (!top)
-        {
-            // Include every live sibling, even a hidden widget, a job gauge
-            // or a windowless addon. An empty layer needs no anchor.
-            if (source == target && current == 0) { placed = true; return true; }
-            destination = new(nextDepth, default, list.IsEmpty ? default : list[0]);
-        }
-        else if (source == target)
-        {
-            var anchor = TopPeer((AtkUnitBase*)map.Address, list);
-            if (anchor == default) { placed = true; return true; }
-            destination = new(nextDepth, anchor, default);
-        }
-        else destination = new(nextDepth, list.IsEmpty ? default : list[^1], default);
+        // CN visual check: top is the first slot in the final list.
+        // Bottom is the last slot at depth three, even without a visible peer.
+        if (source == target && current == (top ? 0 : count - 1)) { placed = true; return true; }
+        destination = top
+            ? new(nextDepth, default, list.IsEmpty ? default : list[0])
+            : new(nextDepth, list.IsEmpty ? default : list[^1], default);
         move = new("_NaviMap", map, original, source, nextDepth);
         return true;
-    }
-
-    private static Unit TopPeer(AtkUnitBase* map, ReadOnlySpan<Unit> list)
-    {
-        var index = map->DrawOrderIndex;
-        if (index is 0 or ushort.MaxValue) return default;
-        Unit found = default;
-        foreach (var item in list)
-        {
-            // Every pointer here was read from the current native list just above.
-            var other = (AtkUnitBase*)item.Address;
-            if (other == map || item.Id == map->ParentId || item.Id == map->HostId ||
-                other->ParentId == map->Id || other->HostId == map->Id ||
-                !other->IsReady || !other->IsVisible || other->Alpha == 0 || other->UiFlagsHideCount != 0)
-                continue;
-            var order = other->DrawOrderIndex;
-            if (order is 0 or ushort.MaxValue || order <= index) continue;
-            var name = other->Name;
-            if (name.StartsWith("JobHud"u8) || QuickPanelOrder.MatchesName(name)) continue;
-            if (other->WindowNode == null && !QuickPanelOrder.MatchesName(name) &&
-                !name.StartsWith("_MainCommand\0"u8) && !name.StartsWith("_ActionBar"u8) &&
-                !name.StartsWith("_ActionCross"u8) && !name.StartsWith("ChatLog"u8) &&
-                !name.StartsWith("_PartyList\0"u8) && !name.StartsWith("_ParameterWidget\0"u8) &&
-                !name.StartsWith("_TargetInfo"u8) && !name.StartsWith("AreaMap\0"u8)) continue;
-            found = item;
-            index = order;
-        }
-        return found;
     }
 
     // Hand off only primitive identity values across hot reloads, never references
@@ -235,7 +199,7 @@ internal static unsafe class NativeUiLayers
         }
         // Upgrade from builds without a reload hand-off: this CN addon's native
         // layer is 4. Never invent original neighbour IDs, or adopt on Original.
-        if (!adoptLegacy || data != null || depth is not (MapFront or 5 or 6) && source != layers.Length - 1) return null;
+        if (!adoptLegacy || data != null || depth is not (DepthThree or 5 or 6) && source != layers.Length - 1) return null;
         return new("_NaviMap", target, new(QuickPanelOrder.Normal, default, default), regular, depth);
     }
 

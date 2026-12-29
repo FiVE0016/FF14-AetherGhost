@@ -241,11 +241,9 @@ internal sealed class MinimapLayerModule : IDisposable
         bool top = requested == MinimapLayer.Top;
         var depth = addon->DepthLayer;
         var changing = (manager->Flags & AtkUnitManagerFlags.UnitListsChanged) != 0;
-        // Detect displacement on every update. A stable bottom needs only
-        // the live list head; the full audit and status text are rate-limited.
-        if (now < nextAudit && (top
-            ? depth == MapFront && !changing
-            : FirstOnFloor(manager->DepthLayers, target, depth))) return;
+        // Both endpoints are checked every frame. The diagnostic scan is
+        // independent of positioning and never triggers an extra write.
+        if (now < nextAudit && AtMinimapEndpoint(manager->DepthLayers, target, depth, top)) return;
         if (reported == null) Report("初始", "核对当前顺序。", manager, addon);
         if (!MinimapPlacement(manager->DepthLayers, target, depth, top, out var move,
             out var destination, out var placed))
@@ -257,55 +255,20 @@ internal sealed class MinimapLayerModule : IDisposable
         {
             failures = 0;
             nextWrite = 0;
-            if (!top)
-            {
-                if (changing || !frame.HasMap(target, depth))
+            var endpoint = top ? "置顶" : "置底";
+            var slot = top ? "首位" : "末位";
+            nextAudit = now + (changing || !frame.HasMap(target, depth) ? 100 : 500);
+            var stage = endpoint + "位置已核对";
+            var audit = InspectIndices(manager->DepthLayers, addon);
+            var callbacks = changing ? "列表刷新中" : !frame.HasMap(target, depth) ? "等待小地图回调" :
+                !frame.HasReference ? "仅小地图回调" : frame.AfterHud(target, depth) switch
                 {
-                    nextAudit = now + 50;
-                    Report("置底待绘制", "小地图已在最底层首位，等待完整绘制。", manager, addon);
-                    return;
-                }
-                var audit = InspectFloor(manager->DepthLayers, addon);
-                var earlyHud = frame.EarlierHud(target, depth);
-                nextAudit = now + (earlyHud || audit.Earlier > 0 ? 100 : 500);
-                var stage = earlyHud || audit.Earlier > 0 ? "置底绘序待核对" :
-                    audit.Later == 0 || audit.Unknown > 0 ? "置底位置已核对" : "置底绘序已核对";
-                Status = $"原生第 {depth} 层首位。晚于小地图绘制 {audit.Later}，早于 {audit.Earlier}，绘序不明 {audit.Unknown}。" +
-                    (earlyHud ? "同帧有界面先于小地图绘制，正在复核。" : "");
-                if (stage != reported) Report(stage, Status, manager, addon, frame.ReferenceDepth, frame.ReferenceDraw);
-                return;
-            }
-            nextAudit = now + (changing ? 50 : 200);
-            if (changing)
-            {
-                if (reported != "已核对") Report("待刷新", "等待游戏刷新绘制顺序。", manager, addon);
-                return;
-            }
-            var later = frame.AfterHud(target, addon->DepthLayer);
-            if (later == null)
-            {
-                if (frame.HasReference && frame.HasMap(target, addon->DepthLayer))
-                {
-                    Report("绘制交错", "同一帧内有普通窗口先于小地图绘制，也有窗口晚于它绘制。",
-                        manager, addon, frame.ReferenceDepth, frame.ReferenceDraw);
-                    return;
-                }
-                VerifyIndex(manager, addon, frame.HasReference);
-                return;
-            }
-            if (!later.Value)
-            {
-                Report("绘序不符", "小地图仍早于普通界面绘制。",
-                    manager, addon, frame.ReferenceDepth, frame.ReferenceDraw);
-                return;
-            }
-            Report("已核对", "小地图晚于普通 HUD 绘制，已复查同层可见窗口。",
-                manager, addon, frame.ReferenceDepth, frame.ReferenceDraw);
-            return;
-        }
-        if (top && depth == destination.Layer && changing)
-        {
-            Report("等待同层刷新", "等待游戏重排后复核。", manager, addon);
+                    true => "小地图回调较晚",
+                    false => "小地图回调较早",
+                    _ => "回调交错",
+                };
+            Status = $"原生第 {depth} 层{slot}。{callbacks}。绘制索引较大 {audit.Later}，较小 {audit.Earlier}，未知 {audit.Unknown}。";
+            if (stage != reported) Report(stage, Status, manager, addon, frame.ReferenceDepth, frame.ReferenceDraw);
             return;
         }
         // Rate-limit repeated rejected writes only. A successful reordering
@@ -316,24 +279,26 @@ internal sealed class MinimapLayerModule : IDisposable
         var canMove = AtkUnitManager.MemberFunctionPointers.SetAddonDepthLayer != null;
         var canPlace = AtkUnitManager.MemberFunctionPointers.SetAddonDepthLayerAndOrder != null;
         var byId = depth != destination.Layer && canMove &&
-            (top ? failures == 0 : destination.After.Id == 0 && failures == 0 || failures == 1 || !canPlace);
+            (destination.Before.Id == 0 && destination.After.Id == 0 && failures == 0 || failures == 1 || !canPlace);
         var accepted = byId ? manager->SetAddonDepthLayer(target.Id, destination.Layer) :
             canPlace && manager->SetAddonDepthLayerAndOrder(addon, destination.Layer, destination.Before.Id, destination.After.Id);
         // The CN client can reject same-layer changes. Reinsert only the
         // minimap, via its adjacent list, before this framework update ends.
         // Re-read both lists after changing layers; never reuse a stale peer.
-        if (!top && depth == destination.Layer && (!accepted || failures != 0) &&
+        if (depth == destination.Layer && (!accepted || failures != 0) &&
             canMove && canPlace && observed == target &&
-            MinimapPlacement(manager->DepthLayers, target, depth, false, out _, out _, out var settled) && !settled)
+            MinimapPlacement(manager->DepthLayers, target, depth, top, out var currentMove, out _, out var settled) && !settled)
         {
             var layers = manager->DepthLayers;
-            if (layers.Length > 1 && layers[^2].Count < layers[^2].Entries.Length &&
-                manager->SetAddonDepthLayer(target.Id, depth - 1) && observed == target)
+            var adjacent = currentMove.OriginalLayerIndex + (top ? -1 : 1);
+            var temporary = top ? depth - 1 : depth + 1;
+            if ((uint)adjacent < layers.Length && layers[adjacent].Count < layers[adjacent].Entries.Length &&
+                manager->SetAddonDepthLayer(target.Id, temporary) && observed == target)
             {
-                Remember(snapshot with { DestinationDepth = depth - 1 }, addon->ParentId);
-                accepted = MinimapPlacement(layers, target, depth - 1, false,
+                Remember(snapshot with { DestinationDepth = temporary }, addon->ParentId);
+                accepted = MinimapPlacement(layers, target, temporary, top,
                     out _, out var fresh, out _) && fresh.Layer == depth &&
-                    manager->SetAddonDepthLayerAndOrder(addon, depth, 0, fresh.After.Id);
+                    manager->SetAddonDepthLayerAndOrder(addon, depth, fresh.Before.Id, fresh.After.Id);
             }
         }
         if (accepted && observed == target) Remember(snapshot, addon->ParentId);
@@ -342,23 +307,6 @@ internal sealed class MinimapLayerModule : IDisposable
         if (observed == target)
             Report((byId ? "跨层" : "按邻居排序") + (accepted ? "已提交" : "被拒绝"),
                 accepted ? $"等待核对第 {destination.Layer} 层的实际位置。" : "游戏暂未接受调整，将重新核对。", manager, addon);
-    }
-
-    private unsafe void VerifyIndex(RaptureAtkUnitManager* manager, AtkUnitBase* addon, bool hasReference)
-    {
-        for (var i = 1; i < References.Length; ++i)
-        {
-            var window = gameGui.GetAddonByName(References[i]);
-            if (window.IsNull || !window.IsReady || !window.IsVisible || window.Name != References[i]) continue;
-            var hud = (AtkUnitBase*)window.Address;
-            if (!TopIndexMatches(addon->DepthLayer, addon->DrawOrderIndex, hud->DepthLayer, hud->DrawOrderIndex))
-                continue;
-            Report(hasReference ? "仅收到参照绘制" : "缺少参照绘制",
-                "已核对上层位置和绘制索引，尚无同帧绘制记录。",
-                manager, addon, hud->DepthLayer, hud->DrawOrderIndex);
-            return;
-        }
-        Report("待参照", "已到指定层级，等待小地图与普通游戏界面在同一帧绘制。", manager, addon);
     }
 
     private void Restore()
