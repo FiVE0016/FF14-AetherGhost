@@ -8,6 +8,7 @@ internal static class BossRebornAiTests
 {
     private const BindingFlags Static = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
     private const BindingFlags Instance = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+    private delegate bool CastDanger(Assembly assembly, ulong playerId, Vector3 position, out float seconds);
 
     internal static void Run(Assembly boss, Assembly toolkit, Action<bool, string> check)
     {
@@ -298,6 +299,8 @@ internal static class BossRebornAiTests
             }
             Set(enemies[1]!, "_priority", -4);
             check(!Area(2) && goals.Count == 0, "BMR forbidden enemy guard");
+            if (boss.GetName().Version is { Major: 7, Minor: 5, Build: 8, Revision: 39 })
+                CheckCastDanger();
         }
         finally
         {
@@ -333,5 +336,114 @@ internal static class BossRebornAiTests
                 movement.GetField("MisdirectionThreshold")?.FieldType == B("Angle"), "BMR sheathed movement fields");
         }
         finally { active.SetValue(null, saved); }
+
+        // Last use of this synthetic AI. Keep the caller's restoration of the
+        // singleton and config around every probe, including a failing one.
+        void CheckCastDanger()
+        {
+            var read = K("EvadeNavigation").GetMethod("TryCastDanger", Static)!.CreateDelegate<CastDanger>();
+            var now = DateTime.UnixEpoch.AddDays(1);
+            var origin = new Vector3(2, 0, -3);
+            var step = new Vector3(6, 0, 0);
+            object Point(Vector3 p) => Activator.CreateInstance(B("WPos"), [p.X, p.Z])!;
+            var end = Point(origin + step);
+            var client = Blank("ClientState");
+            Set(client, "MoveSpeed", 6f);
+            Set(world, "Client", client);
+            Set(world, "Frame", Activator.CreateInstance(B("FrameState"), [now, 0UL, 1u, .016f, .016f, 1f]));
+            Set(ai, "WorldState", world);
+            var controller = Blank("AI.AIController");
+            Set(ai, "Controller", controller);
+            var behaviour = Read(ai, "Beh")!;
+            var cast = Blank("ActorCastInfo");
+            Set(cast, "Action", Activator.CreateInstance(B("ActionID"), [0x01000077u]));
+            Set(cast, "TotalTime", 3f);
+            Set(cast, "ElapsedTime", .25f);
+            Set(player, "CastInfo", cast);
+            Set(player, "PosRot", new Vector4(origin, 0));
+            var zones = (IList)Read(hints, "ForbiddenZones")!;
+            void AddZone(Vector3 center, DateTime activation)
+            {
+                var circle = Activator.CreateInstance(B("SDCircle"), [Point(center), 2f]);
+                zones.Add(Activator.CreateInstance(zones.GetType().GetGenericArguments()[0], [circle, activation, 0UL]));
+            }
+            void Plan(object? waypoint, float leeway)
+            {
+                var decision = Blank("Pathfinding.NavigationDecision");
+                Set(decision, "Destination", waypoint);
+                Set(decision, "LeewaySeconds", leeway);
+                Set(decision, "TimeToGoal", 1.5f);
+                Set(behaviour, "_naviDecision", decision);
+                Set(behaviour, "ForceMovementIn", leeway);
+                Set(controller, "NaviLeewaySeconds", leeway);
+                Set(controller, "NaviTargetPos", waypoint);
+            }
+            bool Danger(out float seconds) => read(boss, playerId, origin, out seconds);
+            void Reject(object owner, string key, object? value, string reason)
+            {
+                var previous = Read(owner, key);
+                try
+                {
+                    Set(owner, key, value);
+                    check(!Danger(out _), "BMR cast danger rejects " + reason);
+                }
+                finally { Set(owner, key, previous); }
+            }
+
+            const float slack = .625f;
+            Plan(end, slack);
+            check(!Danger(out _), "ordinary movement has no cast deadline");
+            AddZone(origin - step, now.AddSeconds(.2));
+            check(!Danger(out _), "a distant telegraph cannot interrupt a cast");
+            Reject(hints, "ForceCancelCastMechanic", true, "a separate mechanic signal without local danger");
+            AddZone(origin, now.AddSeconds(3.225));
+            check(!Danger(out _), "a single frozen BMR snapshot is not a fresh route");
+            Set(world, "Frame", Activator.CreateInstance(B("FrameState"), [now.AddMilliseconds(16), 0UL, 2u, .016f, .016f, 1f]));
+            var initial = zones.Cast<object>().ToArray();
+            check(Danger(out var seconds) && seconds == slack && Read(hints, "_forcedMovement") == null,
+                "a cast may suppress the movement vector; path leeway already includes travel time");
+            Set(hints, "_forcedMovementSource", Enum.Parse(Field(hints, "_forcedMovementSource").FieldType, "Automovement"));
+            Set(hints, "_forcedMovement", step);
+            Reject(hints, "_forcedMovement", -step, "a movement override in the opposite direction");
+            check(!K("EvadeNavigation").GetMethod("CastLocksMovement", Static)!.CreateDelegate<Func<Assembly, bool>>()(boss),
+                "unconfirmed movement lock cannot cancel a cast");
+            var am = Blank("ActionManagerEx");
+            Set(ai, "_amex", am);
+            Set(am, "MoveMightInterruptCast", true);
+            var locked = K("EvadeNavigation").GetMethod("CastLocksMovement", Static)!.CreateDelegate<Func<Assembly, bool>>();
+            check(locked(boss), "BMR confirms movement would interrupt the current cast");
+            Set(am, "MoveMightInterruptCast", false);
+            check(!locked(boss), "a cast already released by the server can slide");
+            check(Danger(out seconds) && seconds == slack && Equals(Read(hints, "_forcedMovement"), step) &&
+                ReferenceEquals(Read(player, "CastInfo"), cast) && initial.SequenceEqual(zones.Cast<object>()),
+                "active BMR dodge reports the same seconds without changing hints or the cast");
+            Set(hints, "_forcedMovement", null);
+            check(!read(toolkit, playerId, origin, out _), "an unrecognized assembly cannot lend the active BMR plan");
+            check(!read(boss, playerId + 1, origin, out _), "another actor's plan cannot stop this cast");
+            check(!read(boss, playerId, origin + step, out _), "a stale danger no longer contains the player");
+            Reject(ai, "Beh", null, "inactive AI");
+            Reject(ai, "MasterSlot", 2, "following a party member");
+            Reject(config, "FollowTarget", true, "following a target");
+            Reject(config, "MovementMode", Enum.Parse(B("AI.AIMovementMode"), "PositionalOnly"), "positional-only movement");
+            Reject(config, "ForbidMovement", true, "paused movement");
+            Reject(player, "IsDead", true, "a dead player");
+            Reject(player, "InCombat", false, "out-of-combat movement");
+            Reject(player, "MountId", 1u, "a mounted player");
+            var still = Enum.Parse(B("AIHints+SpecialMode"), "NoMovement");
+            var special = Activator.CreateInstance(Field(hints, "ImminentSpecialMode").FieldType,
+                [still, now, now.AddSeconds(1)]);
+            Reject(hints, "ImminentSpecialMode", special, "an active standstill mechanic");
+            Reject(controller, "NaviTargetPos", null, "navigation with no active waypoint");
+            Reject(controller, "NaviTargetPos", Point(origin - step), "a waypoint from an old decision");
+            Plan(null, 0);
+            check(!Danger(out _), "zero leeway by itself is not an escape path");
+            Reject(controller, "NaviTargetPos", end, "a stale controller waypoint without a navigation plan");
+            Plan(Point(origin), 0);
+            check(!Danger(out _), "staying in place cannot resolve a hazard");
+            Plan(end, float.NaN);
+            check(!Danger(out _), "an invalid timing sample must never interrupt a cast");
+            Plan(end, 0);
+            check(Danger(out seconds) && seconds == 0, "immediate departure has a valid zero-second budget");
+        }
     }
 }

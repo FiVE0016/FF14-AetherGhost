@@ -18,7 +18,9 @@ internal sealed unsafe class CastCoordinator : IDisposable
     private readonly ICommandManager commands;
     private readonly IChatGui chat;
     private readonly IPluginLog log;
-    private readonly Func<bool> enabled;
+    private readonly Func<bool> enabled, evadeEnabled;
+    private readonly CastEscape escape;
+    internal string EvadeStatus => escape.Status;
     private readonly Action<bool> setEnabled;
     private readonly BossMovement boss;
     private readonly ManualTargetGuard targetGuard;
@@ -39,7 +41,7 @@ internal sealed unsafe class CastCoordinator : IDisposable
     internal CastCoordinator(IDalamudPluginInterface pi, IGameInteropProvider interop, IFramework framework,
         IClientState client, ICondition condition, IObjectTable objects, ICommandManager commands,
         IChatGui chat, IPluginLog log, ITargetManager targets, IDataManager data,
-        Func<bool> enabled, Action<bool> setEnabled, CliffGuardModule? cliffGuard = null,
+        Func<bool> enabled, Func<bool> evadeEnabled, Action<bool> setEnabled, CliffGuardModule? cliffGuard = null,
         PartySupport? partySupport = null, DutyCountdownMonitor? countdown = null, ManualActionPriority? manual = null)
     {
         this.framework = framework;
@@ -50,6 +52,8 @@ internal sealed unsafe class CastCoordinator : IDisposable
         this.chat = chat;
         this.log = log;
         this.enabled = enabled;
+        this.evadeEnabled = evadeEnabled;
+        escape = new(data, log);
         this.setEnabled = setEnabled;
         this.cliffGuard = cliffGuard;
         this.manual = manual;
@@ -96,7 +100,9 @@ internal sealed unsafe class CastCoordinator : IDisposable
         try
         {
             var p = objects.LocalPlayer;
-            if (!enabled() || !client.IsLoggedIn || p == null || p.IsDead || client.IsPvP ||
+            var coordinate = enabled();
+            var evade = evadeEnabled();
+            if (!(coordinate || evade) || !client.IsLoggedIn || p == null || p.IsDead || client.IsPvP ||
                 !condition[ConditionFlag.InCombat] || condition[ConditionFlag.BetweenAreas] ||
                 condition[ConditionFlag.BetweenAreas51])
             {
@@ -110,11 +116,26 @@ internal sealed unsafe class CastCoordinator : IDisposable
                 playerId = p.GameObjectId;
             }
             sampling = true;
-            ObserveCast(ActionManager.Instance(), Environment.TickCount64);
-            var finite = boss.TryGetCastWindow(out var seconds);
+            var manager = ActionManager.Instance();
+            var now = Environment.TickCount64;
+            var finite = boss.TryGetCastWindow(out var seconds, out var reborn);
             var pos = p.Position;
-            window.Update(Environment.TickCount64, new Vector2(pos.X, pos.Z), boss.ProviderName != null,
-                finite ? seconds : float.PositiveInfinity);
+            if (coordinate)
+            {
+                ObserveCast(manager, now);
+                window.Update(now, new Vector2(pos.X, pos.Z), boss.ProviderName != null,
+                    finite ? seconds : float.PositiveInfinity);
+            }
+            else
+            {
+                window.Clear();
+                retries.Clear();
+            }
+            if (!evade || condition[ConditionFlag.Mounted] || condition[ConditionFlag.OccupiedInCutSceneEvent] ||
+                condition[ConditionFlag.WatchingCutscene] || condition[ConditionFlag.WatchingCutscene78])
+                escape.Reset();
+            else if (escape.Update(manager, reborn, playerId, pos, now))
+                retries.ForgetCurrentCast();
         }
         catch (Exception ex) { Reset(); ReportError(ex); }
     }
@@ -122,6 +143,7 @@ internal sealed unsafe class CastCoordinator : IDisposable
     private void Reset()
     {
         sampling = false;
+        escape.Reset();
         window.Clear();
         retries.Clear();
     }
@@ -138,14 +160,17 @@ internal sealed unsafe class CastCoordinator : IDisposable
         try
         {
             var now = Environment.TickCount64;
-            if (!enabled() || !sampling || type != ActionType.Action || !framework.IsInFrameworkUpdateThread) return false;
-            ObserveCast(manager, now);
-            if (!window.HasRestriction(now) && now >= retries.LatestHoldUntil) return false;
+            if (!sampling || type != ActionType.Action || !framework.IsInFrameworkUpdateThread) return false;
+            var coordinate = enabled();
+            var risk = evadeEnabled() && escape.HasDanger(now);
+            if (coordinate) ObserveCast(manager, now);
+            if (!risk && (!coordinate || !window.HasRestriction(now) && now >= retries.LatestHoldUntil)) return false;
             var source = confirmedSource ?? targetGuard.IdentifySource();
             if (source == null) return false;
             int ms = CastTiming.GetMilliseconds(manager, type, id, adjust);
             if (ms <= 0) return false;
-            var reason = window.BlockReason(now, ms) ?? (retries.Blocks(source, now) ? "自动读条连续提前结束" : null);
+            var reason = risk && escape.Blocks(now, ms, id) ? "机制避险，暂缓重新吟唱" :
+                coordinate ? window.BlockReason(now, ms) ?? (retries.Blocks(source, now) ? "自动读条连续提前结束" : null) : null;
             if (reason == null) return false;
             blocked++;
             last = $"{source} · 技能 {id} · {ms} ms · {reason}";

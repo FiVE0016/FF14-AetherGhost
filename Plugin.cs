@@ -146,7 +146,7 @@ public sealed partial class Plugin : IDisposable
         {
             targetPriority = new TargetPriorityModule(daily, pi, preferences, interop, commands, framework, clientState,
                 condition, objects, targets, data, chat, log, lifecycle, scanner, partySupport, () => sheathedAutomation?.IsPaused() == true,
-                () => movementCast?.Enabled == true, action => movementCast?.ShouldDelayBossAction(action) == true,
+                () => movementCast?.Enabled == true || movementCast?.EvadeEnabled == true, action => movementCast?.ShouldDelayBossAction(action) == true,
                 () => wrathIpcStatus?.Availability ?? WrathIpcAvailability.Unavailable,
                 () => wrathTankTarget?.CombatAssistanceEnabled == true,
                 (locked, candidates) => wrathTankTarget?.ShouldPauseBossCombat(locked, candidates) == true,

@@ -86,6 +86,7 @@ public sealed class Configuration : IPluginConfiguration
     public bool WaitForFirstCountdown { get; set; }
     public bool AllowCountdownPreparation { get; set; }
     public bool CoordinateMovementAndCast { get; set; }
+    public bool EvadeBeforeCast { get; set; } = true;
     public bool MeleePositionals { get; set; }
     public bool MeleePositionalSolo { get; set; } = true;
     public bool MeleePositionalIncludeCleared { get; set; }

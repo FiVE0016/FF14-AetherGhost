@@ -12,6 +12,7 @@ internal static partial class MaintenancePanel
     private static string? roleHotbarSaveError;
     private static string? countdownSaveError;
     private static string? preparationSaveError;
+    private static string? evadeBeforeCastError;
     private static string? panelSaveError;
     private static string? aoeSaveError, combatRangeSaveError;
     private static string? partyAttackError, sheathedMovementError;
@@ -99,6 +100,17 @@ internal static partial class MaintenancePanel
                 if (ToolboxUi.Toggle("移动或躲避时推迟自动读条", ref enabled)) movementCast.SetEnabled(enabled);
                 ToolboxHelp.Inline(ToolboxHelp.MovementCast);
                 ImGui.TextWrapped(movementCast.Status);
+                ImGui.Spacing();
+                ImGui.PushID(nameof(Configuration.EvadeBeforeCast));
+                try
+                {
+                    DrawCombatOption(movementCast.Preferences, movementCast.EvadeStatus, ToolboxHelp.MovementCast,
+                        "机制避险优先于吟唱", static c => c.EvadeBeforeCast,
+                        static (c, value) => c.EvadeBeforeCast = value, ref evadeBeforeCastError);
+                }
+                finally { ImGui.PopID(); }
+                ImGui.TextWrapped("开启后，PvE 机制即将命中且来不及躲避时，也会中断你手动开始的普通战斗吟唱。");
+                PluginNotice.Draw(pi, PluginNeed.Reborn, "机制避险优先于吟唱");
             }
             else
             {

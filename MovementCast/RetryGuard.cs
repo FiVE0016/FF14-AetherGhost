@@ -18,6 +18,8 @@ internal sealed class RetryGuard
     internal int ConfirmedStarts { get; private set; }
     internal int EarlyEnds { get; private set; }
 
+    internal void ForgetCurrentCast() => pending = null;
+
     internal void Clear()
     {
         pending = null;

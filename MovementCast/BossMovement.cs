@@ -43,9 +43,9 @@ internal sealed class BossMovement
     }
 
     // Do not combine old and new delegates during a reload or use stale BMR signals after switching back.
-    private bool RebornReady()
+    private bool RebornReady(out Assembly? owner)
     {
-        Assembly? owner = null;
+        owner = null;
         foreach (var source in rebornChannels)
         {
             if (source == null || function?.GetValue(source) is not Delegate provider) return false;
@@ -55,19 +55,21 @@ internal sealed class BossMovement
         return owner?.GetName().Name == BossProvider.Reborn && BossProvider.IsLoaded(plugins, owner);
     }
 
-    public bool TryGetCastWindow(out float seconds)
+    public bool TryGetCastWindow(out float seconds, out Assembly? reborn)
     {
+        reborn = null;
         seconds = float.MaxValue;
         ProviderName = null;
         try
         {
             if (rebornCastTime.HasFunction && rebornCancelMechanic.HasFunction &&
-                rebornCancelMechanicAi.HasFunction && rebornMovement.HasFunction && RebornReady())
+                rebornCancelMechanicAi.HasFunction && rebornMovement.HasFunction && RebornReady(out var owner))
             {
                 float maxCastTime = rebornCastTime.InvokeFunc();
                 bool cancelForMechanic = rebornCancelMechanic.InvokeFunc() || rebornCancelMechanicAi.InvokeFunc();
                 bool movementRequested = maxCastTime == 0 && rebornMovement.InvokeFunc();
                 seconds = RebornCastBudget.Evaluate(maxCastTime, cancelForMechanic, movementRequested);
+                reborn = owner;
                 ProviderName = "Boss Mod Reborn";
                 return seconds < float.MaxValue;
             }

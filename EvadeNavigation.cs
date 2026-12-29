@@ -24,6 +24,19 @@ internal static class EvadeNavigation
         catch (Exception) { return false; }
     }
 
+    internal static bool TryCastDanger(Assembly assembly, ulong playerId, Vector3 position, out float seconds)
+    {
+        seconds = 0;
+        try { return Bridges.GetValue(assembly, static a => new(a)).CastDanger(playerId, position, out seconds); }
+        catch (Exception) { return false; }
+    }
+
+    internal static bool CastLocksMovement(Assembly assembly)
+    {
+        try { return Bridges.TryGetValue(assembly, out var bridge) && bridge.CastLocksMovement(); }
+        catch (Exception) { return false; }
+    }
+
     internal static bool TryRead(Assembly assembly, ulong playerId, Vector3 position, bool allowReturn, out Frame frame, out string reason)
     {
         frame = default;
@@ -79,6 +92,10 @@ internal static class EvadeNavigation
             bounds, obstacles, mapWidth, mapHeight, cells, mapResolution, x, z, modeItem, presetMovement,
             interact, teleporters, amex, manual, manualEntries, automatic, autoAction, raw;
         private readonly MethodInfo player;
+        private readonly FieldInfo? moveInterrupts;
+        private DateTime lastFrame;
+        private long lastFrameAt;
+        private bool clockAdvancing;
         private readonly PropertyInfo effectiveMode, currentTime, presetDestination;
         private readonly object full, normal, automovement, disabled, explicitGoal;
         private readonly CheckShapes checks;
@@ -96,6 +113,7 @@ internal static class EvadeNavigation
             controller = Field(ai, "Controller");
             behaviour = Field(ai, "Beh");
             amex = Field(ai, "_amex");
+            moveInterrupts = amex.FieldType.GetField("MoveMightInterruptCast", All);
             manual = Field(amex.FieldType, "_manualQueue");
             manualEntries = Field(manual.FieldType, "_queue");
             automatic = Field(amex.FieldType, "AutoQueue");
@@ -195,6 +213,59 @@ internal static class EvadeNavigation
             return zones.GetValue(h) is IList { Count: > 0 } danger &&
                 currentTime.GetValue(ws) is DateTime now &&
                 checks.Danger(danger, new(position.X, position.Z), now, out _);
+        }
+
+        internal bool CastLocksMovement() => instance.GetValue(null) is { } ai &&
+            amex.GetValue(ai) is { } actions && moveInterrupts?.GetValue(actions) is true;
+
+        // While a cast locks movement the controller can already have a valid
+        // route even though no movement vector has been sent. Do not use the
+        // dash eligibility checks (including the no-cast rule) for walking.
+        internal bool CastDanger(ulong playerId, Vector3 position, out float seconds)
+        {
+            seconds = 0;
+            if (!Active(out var ai, out var beh)) return false;
+            var ws = world.GetValue(ai)!;
+            if (currentTime.GetValue(ws) is not DateTime now || now == default) return false;
+            var tick = Environment.TickCount64;
+            if (now != lastFrame)
+            {
+                clockAdvancing = lastFrame != default && now > lastFrame && tick - lastFrameAt <= 200;
+                lastFrame = now;
+                lastFrameAt = tick;
+            }
+            if (!clockAdvancing || tick - lastFrameAt > 200) return false;
+
+            var h = hints.GetValue(ai)!;
+            var src = new Vector2(position.X, position.Z);
+            if (zones.GetValue(h) is not IList { Count: > 0 } hazards || !Finite(src) ||
+                !checks.Danger(hazards, src, now, out var due) ||
+                !normal.Equals(modeItem.GetValue(special.GetValue(h))) || wantJump.GetValue(h) is not false ||
+                spin.GetValue(h) != null || forcedPoint.GetValue(h) != null || interact.GetValue(h) != null ||
+                teleporters.GetValue(h) is not IList { Count: 0 } ||
+                target.GetValue(controller.GetValue(ai)) is not { } end) return false;
+
+            var actor = player.Invoke(party.GetValue(ws), null);
+            if (actor == null || playerId == 0 || identity.GetValue(actor) is not ulong id || id != playerId ||
+                pos.GetValue(actor) is not Vector4 p || dead.GetValue(actor) is not false ||
+                inCombat.GetValue(actor) is not true || knock.GetValue(actor) is not IList { Count: 0 } ||
+                mount.GetValue(actor) is not 0u || !(MathF.Abs(position.Y - p.Y) <= .75f)) return false;
+            var state = client.GetValue(ws);
+            var nav = decision.GetValue(beh);
+            var dest = Point(end);
+            var old = new Vector2(p.X, p.Z);
+            if (!Finite(dest) || !(Vector2.DistanceSquared(src, old) <= 1.44f) ||
+                Vector2.DistanceSquared(src, dest) <= .001f || Vector2.DistanceSquared(old, dest) <= .001f ||
+                destination.GetValue(nav) is not { } planned || Point(planned) != dest ||
+                flying.GetValue(state) is not false || speed.GetValue(state) is not float speedNow ||
+                !(speedNow is > 0 and <= 30) || timeToGoal.GetValue(nav) is not float walk ||
+                !(walk is > 0 and < 60) || leeway.GetValue(nav) is not float slack || !(slack is >= 0 and < 60))
+                return false;
+            if (movement.GetValue(h) is Vector3 move && (!automovement.Equals(source.GetValue(h)) ||
+                !(Vector2.DistanceSquared(dest, old + new Vector2(move.X, move.Z)) < .01f))) return false;
+            // Leeway already accounts for walking time and BMR's safety margin.
+            seconds = due > 0 ? Math.Min(due, slack) : slack;
+            return true;
         }
 
         internal string Read(ulong playerId, Vector3 position, bool allowReturn, out Frame frame)

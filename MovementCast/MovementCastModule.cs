@@ -26,15 +26,20 @@ internal sealed class MovementCastModule : IDisposable
         this.framework = framework;
         this.log = log;
         createCoordinator = () => new(pi, interop, framework, client, condition, objects, commands, chat, log, targets, data,
-            () => Enabled, SetEnabled, cliffGuard, partySupport, preferences.Countdown, preferences.ManualActions);
+            () => Enabled, () => EvadeEnabled, SetEnabled, cliffGuard, partySupport, preferences.Countdown, preferences.ManualActions);
         framework.Update += Update;
     }
+
+    internal ToolboxPreferences Preferences => preferences;
+    internal bool EvadeEnabled => preferences.Current.EvadeBeforeCast;
+    internal string EvadeStatus => !EvadeEnabled ? "已关闭，不主动中断当前吟唱。" :
+        problem ?? coordinator?.EvadeStatus ?? "等待机制避险就绪。";
 
     internal bool Enabled => preferences.Current.CoordinateMovementAndCast;
     internal bool EvadeReady => SkillGuardReady && Environment.TickCount64 - coordinator!.LastInput > 180;
     internal bool SkillGuardReady => coordinator != null && !disposed;
 
-    internal string Status => problem ?? (!Enabled ? "移动与咏唱协调已关闭。" :
+    internal string Status => problem ?? (!Enabled ? "推迟自动读条已关闭。" :
         coordinator?.Status ?? "等待自动读条保护就绪。");
 
     internal void SetEnabled(bool value) => _ = framework.RunOnFrameworkThread(() =>
@@ -72,7 +77,7 @@ internal sealed class MovementCastModule : IDisposable
         nextCheck = now + 2_000;
         var config = preferences.Current;
         var standalone = pi.InstalledPlugins.Any(plugin => plugin.InternalName == "MovementCastCoordinator" && plugin.IsLoaded);
-        var needed = config.GuardAutomaticStance || config.ManualActionPriority || config.CoordinateMovementAndCast ||
+        var needed = config.GuardAutomaticStance || config.ManualActionPriority || config.CoordinateMovementAndCast || config.EvadeBeforeCast ||
             config.ManualTargetPriority || config.AttackWithoutTarget || config.PauseAutomationWhenSheathed ||
             config.SmartEvade || config.WaitForFirstCountdown || (config.CliffGuard && config.CliffGuardDash);
         if (!needed || standalone)
