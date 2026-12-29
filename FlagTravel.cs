@@ -36,6 +36,7 @@ internal sealed partial class FlagTravel : IDisposable
     private Assembly? provider;
     private WeakReference<Delegate>? submittedEndpoint;
     private Task? route, stopping;
+    private GroundLeg? ground;
     private ulong character;
     private uint world, territory, map;
     private Vector2 target;
@@ -137,7 +138,7 @@ internal sealed partial class FlagTravel : IDisposable
             client.TerritoryType == 0 || local == null;
         if (QuickWorldVisit.Manual(loading) is { } reason) { End($"已让出操作，{reason}。"); return; }
         if (flags[ConditionFlag.LoggingOut] || !loading && !client.IsLoggedIn ||
-            route != null && player.ContentId != 0 && player.ContentId != character)
+            (route != null || ground != null) && player.ContentId != 0 && player.ContentId != character)
         { End("角色状态已变化。"); return; }
         if (now < next) return;
         next = now + 200;
@@ -147,11 +148,30 @@ internal sealed partial class FlagTravel : IDisposable
             else Status = "正在换区，等待原行程继续。";
             return;
         }
-        if (route != null && world != player.CurrentWorld.RowId) { End("服务器已变化。"); return; }
+        if ((route != null || ground != null) && world != player.CurrentWorld.RowId) { End("服务器已变化。"); return; }
         if (client.IsPvP || flags[ConditionFlag.InCombat] || flags[ConditionFlag.Unconscious] ||
             flags[ConditionFlag.BoundByDuty] || flags[ConditionFlag.BoundByDuty56] || flags[ConditionFlag.BoundByDuty95] ||
             flags[ConditionFlag.Crafting] || flags[ConditionFlag.Gathering] || flags[ConditionFlag.TradeOpen])
         { End("处于战斗、副本或其他受限状态。"); return; }
+        if (ground != null)
+        {
+            if (territory != client.TerritoryType || map != CurrentMap() || flags[ConditionFlag.Mounted] ||
+                flags[ConditionFlag.InFlight] || flags[ConditionFlag.Casting] || flags[ConditionFlag.OccupiedInEvent] ||
+                flags[ConditionFlag.WatchingCutscene] || !OriginalFlag())
+            { End("旗标、区域或角色状态已变化。"); return; }
+            if (Arrived(territory, client.TerritoryType, target, local.Position))
+            { End("已抵达旗标附近。"); return; }
+            var result = ground.Poll(now, local.Position);
+            if (result == GroundState.Stopped) End(ground.Status);
+            else if (result == GroundState.UseRealm)
+            {
+                ground.Release();
+                ground = null;
+                Launch(local.Position, groundChecked: true);
+            }
+            else Status = ground.Status;
+            return;
+        }
         if (route == null) { Launch(local.Position); return; }
         if (!route.IsCompleted)
         {
@@ -191,7 +211,32 @@ internal sealed partial class FlagTravel : IDisposable
         return agent == null ? 0u : agent->CurrentMapId;
     }
 
-    private unsafe void Launch(Vector3 position)
+    // Take the current setting, not a saved (possibly stale) profile. A user
+    // selecting a particular mount still gets MTR's mount-aware travel.
+    private static bool PreferWalking(Assembly provider, int mount, float distance)
+    {
+        if (distance <= 35f) return true;
+        try
+        {
+            var kind = provider.GetType("MappingTheRealm.Navigation.Settings.WorldTravelSettings");
+            var model = provider.GetType("MappingTheRealm.Navigation.Settings.WorldTravelConfig")
+                ?.GetProperty("Settings")?.GetValue(null);
+            if (model == null || kind == null || model.GetType() != kind) return false;
+            return mount == FlagRoute.Inherit && kind.GetField("UseMount")?.GetValue(model) is false ||
+                kind.GetField("MinMountDistance")?.GetValue(model) is uint minimum && distance < minimum;
+        }
+        catch (Exception) { return false; }
+    }
+
+    private unsafe bool OriginalFlag()
+    {
+        var agent = AgentMap.Instance();
+        if (agent == null || agent->FlagMarkerCount == 0) return false;
+        var pin = agent->FlagMapMarkers[0];
+        return pin.TerritoryId == territory && pin.MapId == map && target == new Vector2(pin.XFloat, pin.YFloat);
+    }
+
+    private unsafe void Launch(Vector3 position, bool groundChecked = false)
     {
         if (flags[ConditionFlag.Occupied] || flags[ConditionFlag.OccupiedInEvent] ||
             flags[ConditionFlag.OccupiedInQuestEvent] || flags[ConditionFlag.OccupiedInCutSceneEvent] ||
@@ -215,8 +260,20 @@ internal sealed partial class FlagTravel : IDisposable
         target = new(pin.XFloat, pin.YFloat);
         if (map == CurrentMap() && Arrived(territory, client.TerritoryType, target, position))
         { End("已经在旗标附近。"); return; }
-        if (PluginNotice.Missing(pi, PluginNeed.Realm) is { } notice) { End(notice); return; }
         if (navigation.Poll(true).Yield) { End("其他导航正在工作或状态不明，未接管。"); return; }
+        if (!groundChecked && sameZone && map == CurrentMap() &&
+            !flags[ConditionFlag.Mounted] && !flags[ConditionFlag.InFlight] && !flags[ConditionFlag.Diving] &&
+            (!zone.Mount || navigation.VisitProvider == null ||
+                PreferWalking(navigation.VisitProvider, prefs.Current.FlagMount, Vector2.Distance(target, new(position.X, position.Z)))))
+        {
+            character = player.ContentId;
+            world = player.CurrentWorld.RowId;
+            deadline = Environment.TickCount64 + 900_000;
+            ground = new(navigation, null, target);
+            Status = "核对旗标地面位置。";
+            return;
+        }
+        if (PluginNotice.Missing(pi, PluginNeed.Realm) is { } notice) { End(notice); return; }
         provider = navigation.VisitProvider;
         if (provider == null || pathGate.Handler is not { } endpoint || !FlagRoute.Accepts(provider, endpoint.Method))
         { End("MappingTheRealm 的坐骑和费用接口未就绪，请检查版本及加载状态。未发起行程。"); return; }
@@ -253,6 +310,12 @@ internal sealed partial class FlagTravel : IDisposable
 
     private void End(string reason)
     {
+        if (ground != null)
+        {
+            try { ground.Release(); }
+            catch (Exception ex) { log.Warning("[前往旗标] 地面导航释放失败 {Reason}", DiagnosticPrivacy.Error(ex)); }
+            ground = null;
+        }
         if (route is { IsCompleted: false } && stopping == null)
         {
             try

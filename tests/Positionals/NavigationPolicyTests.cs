@@ -12,9 +12,19 @@ internal static class NavigationPolicyTests
         NavigationStatus idle = new(Idle, CanRoute: true), readOnly = new(Idle), query = new(Calculating, CanRoute: true);
         NavigationStatus mine = new(Moving, CanRoute: true, Own: true), legacy = new(Moving, CanRoute: true);
         var all = new NavigationSnapshot(idle, idle, readOnly);
-        check(all.Select(PreferRealm) == Realm && all.Select(RealmOnly) == Realm &&
+        check(all.Select(PreferRealm) == Vnav && all.Select(RealmOnly) == Realm &&
               all.Select(VnavOnly) == Vnav, "preferred and explicit providers");
         check(!all.CanSubmit(Navex) && !all.CanSubmit(None), "observation cannot command movement");
+        var ready = all with { Navex = idle };
+        check(ready.Select(PreferRealm) == Navex && ready.CanSubmit(Navex) &&
+            ready.Select(PreferRealm, true, false) == Vnav && ready.Select(PreferRealm, true, true) == Realm,
+            "Navex then vnavmesh then MappingTheRealm");
+        check((ready with { Navex = query }).CanContinue(Navex, true, false) &&
+            (ready with { Navex = mine }).CanContinue(Navex, false, true) &&
+            !(ready with { Navex = mine }).CanContinue(Navex, false, false), "Navex ownership required");
+        check((ready with { Vnav = query }).Select(PreferRealm, true, true) == None &&
+            !(ready with { Vnav = query, Navex = mine }).CanContinue(Navex, false, true),
+            "fallback must not bypass another query");
         check(default(NavigationSnapshot).Select(PreferRealm) == None, "missing engines");
         foreach (var unavailable in new[] { new NavigationStatus(NavigationState.Missing), new(Loading), readOnly })
         {

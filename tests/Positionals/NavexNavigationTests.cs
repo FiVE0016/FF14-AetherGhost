@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 
@@ -81,5 +82,43 @@ internal static class NavexNavigationTests
         Link(second, store);
         source = Owner(second);
         Test("Idle", "new provider must not reuse old movement state");
+
+        var contracts = VnavNavigationTests.Contracts(navex, navex: true);
+        var ctor = adapter.GetConstructors(Members).Single();
+        var pi = VnavGate.Make(ctor.GetParameters().Single().ParameterType);
+        var registrations = new HashSet<string>();
+        pi.Handle = (method, args) =>
+        {
+            if (method.Name != "GetIpcSubscriber") throw new InvalidOperationException(method.Name);
+            var name = (string)args[0]!;
+            var (signature, handler) = contracts[name];
+            var types = method.GetGenericArguments();
+            var action = types[^1] == typeof(object);
+            var expected = action ? System.Linq.Expressions.Expression.GetActionType(types[..^1]) :
+                System.Linq.Expressions.Expression.GetFuncType(types);
+            check(signature == expected && registrations.Add(name), name + " actual IPC signature");
+            var gate = VnavGate.Make(method.ReturnType);
+            var original = handler.CreateDelegate(signature, source.Target);
+            if (action) gate.Action = original;
+            else gate.Func = original;
+            return gate;
+        };
+        var driver = ctor.Invoke([pi]);
+        var state = adapter.GetMethod("Read", Members)!.Invoke(driver, [navex])!;
+        check(state.GetType().GetProperty("CanRoute", Members)!.GetValue(state) is true &&
+            registrations.SetEquals(["Navex.Move.CurrentPlanID", "Navex.Move.Execute", "Navex.Plan.Create",
+                "Navex.Plan.Release", "Navex.Plan.GetInfo", "Navex.Query.ResolveWorldXZ"]),
+            "Navex ground-ready adapter, only owned plans and no global stop");
+        var full = adapter.GetMethod("Complete", BindingFlags.NonPublic | BindingFlags.Static)!;
+        bool Complete(int phase, int pathStatus, Vector3 end) =>
+            (bool)full.Invoke(null, [(phase, pathStatus, 0, 1, 0, (Vector3?)end, new List<Vector3> { end }), Vector3.One])!;
+        check(Complete(2, 1, Vector3.One) && Complete(2, 2, Vector3.One) &&
+              !Complete(2, 3, Vector3.One) && !Complete(1, 1, Vector3.One) &&
+              !Complete(2, 1, new(float.NaN)) && !Complete(2, 1, new(100)), "completed ground plans only");
+        var validator = toolkit.GetType("LocalToolkit.GroundLeg", true)!.GetMethod("Valid",
+            BindingFlags.Static | BindingFlags.NonPublic)!.CreateDelegate<Func<IReadOnlyList<Vector3>, Vector3, bool>>();
+        check(validator([Vector3.One], Vector3.One) && !validator([], Vector3.Zero) &&
+              !validator([new(float.NaN), Vector3.One], Vector3.One) && !validator([Vector3.One], new(100)),
+              "same-zone walking validates all points and endpoint before movement");
     }
 }

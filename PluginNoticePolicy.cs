@@ -6,11 +6,11 @@ namespace LocalToolkit;
 internal enum PluginNeed
 {
     None = 0, Wrath = 1, Original = 2, Reborn = 4, Realm = 8, Vnav = 16, Daily = 32,
-    Duty = 64, Quest = 128, Dredgen = 256,
+    Duty = 64, Quest = 128, Dredgen = 256, Navex = 512,
     Boss = Original | Reborn,
     Rotation = Wrath | Boss,
     Healer = Wrath | Original,
-    Navigation = Realm | Vnav,
+    Navigation = Navex | Vnav | Realm,
     CastSource = Rotation | Duty | Quest,
 }
 
@@ -24,6 +24,7 @@ internal readonly record struct PluginNoticePolicy(PluginNeed Installed, PluginN
             "BossMod" => PluginNeed.Original,
             "BossModReborn" => PluginNeed.Reborn,
             "MappingTheRealm" => PluginNeed.Realm,
+            "Navex" => PluginNeed.Navex,
             "vnavmesh" => PluginNeed.Vnav,
             "DailyRoutines" => PluginNeed.Daily,
             "AutoDuty" => PluginNeed.Duty,
@@ -47,6 +48,7 @@ internal readonly record struct PluginNoticePolicy(PluginNeed Installed, PluginN
         PluginNeed.Original => "原版 BossMod",
         PluginNeed.Reborn => "BossMod Reborn",
         PluginNeed.Realm => "MappingTheRealm",
+        PluginNeed.Navex => "Navex",
         PluginNeed.Vnav => "vnavmesh",
         PluginNeed.Daily => "Daily Routines",
         PluginNeed.Duty => "AutoDuty",
@@ -56,7 +58,7 @@ internal readonly record struct PluginNoticePolicy(PluginNeed Installed, PluginN
         // Recognise quest/duty submissions without suggesting those plugins as PvE rotations.
         PluginNeed.CastSource or PluginNeed.Rotation => "WrathCombo、原版 BossMod 或 BossMod Reborn",
         PluginNeed.Healer => "WrathCombo 或原版 BossMod",
-        PluginNeed.Navigation => "MappingTheRealm 或 vnavmesh",
+        PluginNeed.Navigation => "Navex、vnavmesh 或 MappingTheRealm",
         _ => throw new ArgumentOutOfRangeException(nameof(need)),
     };
 

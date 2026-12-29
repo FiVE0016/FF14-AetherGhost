@@ -96,7 +96,7 @@ internal static class OverlapRules
         new(OverlapKind.Linked, "跨队治疗与复活", "LocalToolkit.AllianceHealing", "WrathCombo",
             "工具箱协调外队支援与本队优先级，Wrath 提供本队治疗和技能入口。"),
         new(OverlapKind.Linked, "统一寻路与回退", "MappingTheRealm", "vnavmesh",
-            "工具箱短途接近优先 MTR，必要时回退 vnavmesh。两者同时加载不等于同时移动。"),
+            "工具箱自动寻路依次尝试 Navex、vnavmesh、MTR，同一时间只用一套引擎移动。"),
         new(OverlapKind.Linked, "跑本导航", "AutoDuty", "vnavmesh",
             "AutoDuty 使用 vnavmesh 路径接口。隐藏路线显示即可，不要为此停用引擎。"),
         new(OverlapKind.Linked, "任务对话控制", "Questionable.ConfigureTextAdvance", "TextAdvance",

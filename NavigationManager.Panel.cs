@@ -4,7 +4,7 @@ namespace LocalToolkit;
 
 internal sealed partial class NavigationManager
 {
-    private static readonly string[] Modes = ["优先 MTR，可回退", "仅 MappingTheRealm", "仅 vnavmesh"];
+    private static readonly string[] Modes = ["自动 · Navex → vnavmesh → MTR", "仅 MappingTheRealm", "仅 vnavmesh"];
     private string? saveError;
 
     private static string Describe(NavigationStatus value)
@@ -28,9 +28,9 @@ internal sealed partial class NavigationManager
     {
         Volatile.Write(ref panelUntil, Environment.TickCount64 + 600);
         var snapshot = Snapshot;
-        Row("MappingTheRealm", snapshot.Realm);
+        Row("Navex", snapshot.Navex);
         Row("vnavmesh", snapshot.Vnav);
-        Row("Navex（只读）", snapshot.Navex);
+        Row("MappingTheRealm", snapshot.Realm);
 
         ImGui.Separator();
         if (Flag is { } flag)
@@ -78,8 +78,9 @@ internal sealed partial class NavigationManager
             snapshot.Yield ? "其他导航占用、暂停或状态未知，工具箱暂不发起移动。" :
             snapshot.Select(Mode) switch
             {
-                NavigationEngine.Realm => "自动接近首选 MappingTheRealm。",
-                NavigationEngine.Vnav when Mode == NavigationMode.PreferRealm => "MTR 暂不可用，本次可回退到 vnavmesh。",
+                NavigationEngine.Navex => "自动接近首选 Navex。",
+                NavigationEngine.Realm => "自动接近可使用 MappingTheRealm。",
+                NavigationEngine.Vnav when Mode == NavigationMode.PreferRealm => "Navex 暂不可用，本次可回退到 vnavmesh。",
                 NavigationEngine.Vnav => "自动接近仅使用 vnavmesh。",
                 _ => "所选引擎尚未就绪，等待可用的地面路线。",
             };

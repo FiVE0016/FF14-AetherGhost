@@ -9,12 +9,12 @@ internal static class VnavNavigationTests
 
     // Recover the installed plugin's actual registered delegate types and methods without
     // executing its IPC constructor. Only the in-memory executor's two read-only getters run.
-    private static Dictionary<string, (Type Signature, MethodInfo Target)> Contracts(Assembly vnav)
+    internal static Dictionary<string, (Type Signature, MethodInfo Target)> Contracts(Assembly vnav, bool navex = false)
     {
         var cecil = Assembly.Load("Mono.Cecil").GetType("Mono.Cecil.ModuleDefinition", true)!;
         using var module = (IDisposable)cecil.GetMethod("ReadModule", [typeof(string)])!.Invoke(null, [vnav.Location])!;
-        dynamic ipc = ((dynamic)module).GetType("vnavmesh.Internal.PluginIPC");
-        var ctor = ((IEnumerable)ipc.Methods).Cast<dynamic>().Single(m => m.IsConstructor && !m.IsStatic);
+        dynamic ipc = ((dynamic)module).GetType(navex ? "Navex.Integration.PluginIPC" : "vnavmesh.Internal.PluginIPC");
+        var ctor = ((IEnumerable)ipc.Methods).Cast<dynamic>().Single(m => navex ? m.Name == "Start" : m.IsConstructor && !m.IsStatic);
         var result = new Dictionary<string, (Type, MethodInfo)>();
         string? name = null;
         MethodInfo? target = null;
@@ -31,7 +31,7 @@ internal static class VnavNavigationTests
                     break;
                 case "newobj" when name != null && target != null:
                     var type = vnav.ManifestModule.ResolveMethod((int)instruction.Operand.MetadataToken.ToInt32())!.DeclaringType!;
-                    result.Add("vnavmesh." + name, (type, target));
+                    result.Add((navex ? "Navex." : "vnavmesh.") + name, (type, target));
                     name = null;
                     break;
             }
@@ -112,7 +112,7 @@ internal static class VnavNavigationTests
         void Move() => ((Task)driver.GetMethod("Move")!.Invoke(adapter, [vnav, submitted])!).GetAwaiter().GetResult();
         void Stop() => driver.GetMethod("Stop")!.Invoke(adapter, [vnav, submitted]);
 
-        check(channels.Count == 9 && channels["vnavmesh.Path.Stop"].Action?.Target == executor, "native executor delegate");
+        check(channels.Count == 10 && channels["vnavmesh.Path.Stop"].Action?.Target == executor, "native executor delegate");
         Expect("Idle", true);
         var ready = channels["vnavmesh.Nav.IsReady"];
         var native = ready.Func;

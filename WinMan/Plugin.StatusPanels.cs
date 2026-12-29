@@ -105,8 +105,8 @@ internal sealed partial class WindowManagerModule
             if (ImGui.IsItemHovered() && Math.Abs(ImGui.GetMousePos().Y - start.Y) < f * 1.17f)
                 ImGui.SetTooltip($"{label}   {state}   {entry.Detail}\n点击打开统一寻路管理");
         }
-        Row(0, "MappingTheRealm", mode switch { NavigationMode.VnavOnly => "监测", NavigationMode.RealmOnly => "仅用", _ => "首选" }, s.Realm);
+        Row(0, "Navex", mode == NavigationMode.PreferRealm ? "首选" : "监测", s.Navex);
         Row(1, "vnavmesh", mode switch { NavigationMode.VnavOnly => "仅用", NavigationMode.RealmOnly => "监测", _ => "回退" }, s.Vnav);
-        Row(2, "Navex", "只读", s.Navex);
+        Row(2, "MappingTheRealm", mode switch { NavigationMode.VnavOnly => "监测", NavigationMode.RealmOnly => "仅用", _ => "兜底" }, s.Realm);
     }
 }

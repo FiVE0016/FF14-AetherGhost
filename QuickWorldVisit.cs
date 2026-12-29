@@ -46,6 +46,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
     private (uint Id, uint Territory) hub;
     private VisitWorld target;
     private Task? route;
+    private GroundLeg? ground;
     private Assembly? provider;
     private long next, deadline, stable, requested;
     private VisitInputStamp visitInputs;
@@ -224,6 +225,33 @@ internal sealed partial class QuickWorldVisit : IDisposable
             Stage(menu.Status);
             return;
         }
+        if (ground != null)
+        {
+            if (client.TerritoryType != hub.Territory || objects.LocalPlayer is not { } local ||
+                flags[ConditionFlag.Mounted] || flags[ConditionFlag.InFlight] || flags[ConditionFlag.Casting] ||
+                flags[ConditionFlag.OccupiedInEvent] || flags[ConditionFlag.WatchingCutscene])
+            { End("同城步行状态已变化。"); return; }
+            if (menu.InRange(hub.Id))
+            {
+                ground.Release();
+                ground = null;
+                atHub = true;
+                stable = now;
+                Stage("已到大水晶附近，等待地面移动结束。");
+                return;
+            }
+            var result = ground.Poll(now, local.Position);
+            if (result == GroundState.Stopped) End(ground.Status);
+            else if (result == GroundState.UseRealm)
+            {
+                ground.Release();
+                ground = null;
+                if (navigation.Poll(true).Yield) End("其他导航正在工作，未接管。");
+                else Launch();
+            }
+            else Stage(ground.Status);
+            return;
+        }
         var snapshot = navigation.Poll(true);
         if (route != null)
         {
@@ -271,6 +299,13 @@ internal sealed partial class QuickWorldVisit : IDisposable
             return;
         }
         if (now - requested > 5000) { End("跨服准备超时，请重新启动。"); return; }
+        if (client.TerritoryType == hub.Territory && !flags[ConditionFlag.Mounted] &&
+            !flags[ConditionFlag.InFlight] && menu.TryHub(hub.Id, out var crystal))
+        {
+            ground = new(navigation, crystal, null);
+            Stage("已核实本区大水晶，准备步行。");
+            return;
+        }
         Launch();
     }
 
@@ -310,11 +345,13 @@ internal sealed partial class QuickWorldVisit : IDisposable
     {
         try
         {
+            ground?.Release();
             if (route is { IsCompleted: false } && provider != null && stopGate.Matches(provider) && Owns())
                 Observe(stop.InvokeFunc());
         }
         catch (Exception ex) { log.Warning("[快速跨服] 未尝试全局停止。{Reason}", DiagnosticPrivacy.Error(ex)); }
         Stage(reason);
+        ground = null;
         route = null;
         provider = null;
         menu.Reset();

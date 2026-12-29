@@ -46,14 +46,14 @@ internal sealed unsafe class CombatApproach : IDisposable
         Vector3 destination, CancellationTokenSource cancellation, Task<IReadOnlyList<Vector3>> pathfind, long deadline)
     {
         internal readonly Intent Intent = intent;
-        internal readonly NavigationBinding Binding = binding;
+        internal NavigationBinding Binding = binding;
         internal readonly NavigationMode Mode = mode;
         internal readonly ulong PlayerId = player.GameObjectId;
         internal readonly uint Territory = territory;
         internal readonly Vector3 Start = player.Position;
         internal readonly Vector3 Destination = destination;
         internal readonly CancellationTokenSource Cancellation = cancellation;
-        internal readonly Task<IReadOnlyList<Vector3>> Pathfind = pathfind;
+        internal Task<IReadOnlyList<Vector3>> Pathfind = pathfind;
         internal Task? Movement;
         internal long Deadline = deadline;
         internal ulong HardTarget = player.TargetObjectId;
@@ -178,15 +178,23 @@ internal sealed unsafe class CombatApproach : IDisposable
         if (retries >= 2)
             return;
 
-        // Pick once. Never retry the same request on another engine once a query has started.
-        if (navigation.Acquire() is not { } binding) return;
+        if (navigation.Flag?.Busy == true || navigation.WorldVisit?.Active == true ||
+            navigation.Acquire() is not { } binding) return;
 
         var cancellation = new CancellationTokenSource();
         try
         {
             var start = player.Position;
             var destination = target.Position;
-            var query = binding.Driver.Calculate(binding.Provider, start, destination, cancellation.Token);
+            Task<IReadOnlyList<Vector3>> query;
+            try { query = binding.Driver.Calculate(binding.Provider, start, destination, cancellation.Token); }
+            catch (NavigationDeclined) when (binding.Engine == NavigationEngine.Navex &&
+                navigation.Mode == NavigationMode.PreferRealm)
+            {
+                if (navigation.Acquire(excludeNavex: true) is not { } fallback) throw;
+                binding = fallback;
+                query = binding.Driver.Calculate(binding.Provider, start, destination, cancellation.Token);
+            }
             attempt = new(intent, binding, navigation.Mode, territory, player, destination, cancellation, query, now + FindTimeout);
             retry = new(territory, player.GameObjectId, intent.Target, start, destination, now + RetryWindow, retries + 1);
             nextAttempt = now + RetryDelay;
@@ -272,9 +280,22 @@ internal sealed unsafe class CombatApproach : IDisposable
             return;
         }
 
-        var waypoints = BoundRoute(player.Position, running.Pathfind.GetAwaiter().GetResult());
-        if (waypoints.Count == 0)
+        var resultPath = running.Pathfind.GetAwaiter().GetResult();
+        var waypoints = BoundRoute(player.Position, resultPath);
+        // Navex executes a plan ID, not an edited list. A bounded prefix must
+        // never be mistaken for permission to execute the entire original path.
+        if (waypoints.Count == 0 || binding.Engine == NavigationEngine.Navex && !waypoints.SequenceEqual(resultPath))
         {
+            if (binding.Driver is NavexNavigation driver) driver.Abandon(binding.Provider);
+            if (running.Mode == NavigationMode.PreferRealm && binding.Engine != NavigationEngine.Realm &&
+                navigation.Acquire(excludeNavex: true, excludeVnav: binding.Engine == NavigationEngine.Vnav) is { } fallback)
+            {
+                running.Binding = fallback;
+                running.Pathfind = fallback.Driver.Calculate(fallback.Provider, player.Position, running.Destination, running.Cancellation.Token);
+                running.Deadline = now + FindTimeout;
+                navigation.Report($"{binding.Name} 无可用短途路径，改由 {fallback.Name} 算路。");
+                return;
+            }
             End("未找到可用的短距离路径");
             return;
         }
@@ -438,7 +459,9 @@ internal sealed unsafe class CombatApproach : IDisposable
             _ = current.Pathfind.ContinueWith(static task => _ = task.Exception, CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             var binding = current.Binding;
-            if (stopPath && current.Route is { } route && navigation.IsCurrent(binding) &&
+            if (binding.Driver is NavexNavigation navex)
+                navex.Abandon(navigation.IsCurrent(binding) ? binding.Provider : null);
+            else if (stopPath && current.Route is { } route && navigation.IsCurrent(binding) &&
                 binding.Driver.Owns(binding.Provider, route))
                 binding.Driver.Stop(binding.Provider, route);
             // Keep voluntary relocation separate from movement on the route this attempt just ran.

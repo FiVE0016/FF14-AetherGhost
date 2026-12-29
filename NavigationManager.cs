@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Numerics;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 
@@ -6,7 +7,12 @@ namespace LocalToolkit;
 
 internal readonly record struct NavigationBinding(NavigationEngine Engine, Assembly Provider, INavigationDriver Driver)
 {
-    internal string Name => Engine == NavigationEngine.Realm ? "MappingTheRealm" : "vnavmesh";
+    internal string Name => Engine switch
+    {
+        NavigationEngine.Navex => "Navex",
+        NavigationEngine.Vnav => "vnavmesh",
+        _ => "MappingTheRealm",
+    };
 }
 
 // All external state reads happen on the framework thread. The UI only sees published snapshots.
@@ -145,16 +151,18 @@ internal sealed partial class NavigationManager : IDisposable
     internal bool IsCurrent(NavigationBinding binding) =>
         pi.GetPlugin(binding.Provider) is { IsLoaded: true } plugin &&
         (binding.Engine == NavigationEngine.Realm && plugin.InternalName == "MappingTheRealm" && realmPlugin == binding.Provider ||
-         binding.Engine == NavigationEngine.Vnav && plugin.InternalName == "vnavmesh" && vnavPlugin == binding.Provider);
+         binding.Engine == NavigationEngine.Vnav && plugin.InternalName == "vnavmesh" && vnavPlugin == binding.Provider ||
+         binding.Engine == NavigationEngine.Navex && plugin.InternalName == "Navex" && navexPlugin == binding.Provider);
 
-    internal NavigationBinding? Acquire()
+    internal NavigationBinding? Acquire(bool excludeNavex = false, bool excludeVnav = false, bool automatic = false)
     {
         if (disposed || !framework.IsInFrameworkUpdateThread) return null;
-        var engine = Poll(force: true).Select(Mode);
+        var engine = Poll(force: true).Select(automatic ? NavigationMode.PreferRealm : Mode, excludeNavex, excludeVnav);
         NavigationBinding? binding = engine switch
         {
             NavigationEngine.Realm when realmPlugin != null => new(engine, realmPlugin, realm),
             NavigationEngine.Vnav when vnavPlugin != null => new(engine, vnavPlugin, vnav),
+            NavigationEngine.Navex when navexPlugin != null => new(engine, navexPlugin, navex),
             _ => null,
         };
         return binding is { } value && IsCurrent(value) ? value : null;
@@ -177,5 +185,121 @@ internal sealed partial class NavigationManager : IDisposable
         disposed = true;
         framework.Update -= Update;
         pi.ActivePluginsChanged -= PluginsChanged;
+    }
+}
+
+internal enum GroundState { Pending, UseRealm, Stopped }
+
+// A single, same-map walking leg. MTR retains the caller's full travel options
+// whenever a local route cannot be prepared. Never resubmit after movement starts.
+internal sealed class GroundLeg(NavigationManager navigation, Vector3? crystal, Vector2? flag)
+{
+    private NavigationBinding? binding;
+    private CancellationTokenSource? cancellation;
+    private Task<IReadOnlyList<Vector3>>? query;
+    private List<Vector3>? route;
+    private long deadline;
+    private Vector3 start, destination;
+    private bool triedNavex, triedVnav;
+    internal string Status { get; private set; } = "准备地面寻路。";
+
+    internal GroundState Poll(long now, Vector3 position)
+    {
+        if (binding is not { } active)
+        {
+            if (navigation.Poll(true).Yield) return Stop("其他导航正在工作，未接管。");
+            if (navigation.Acquire(triedNavex, triedVnav, automatic: true) is not { } selected ||
+                selected.Engine == NavigationEngine.Realm) return GroundState.UseRealm;
+            triedNavex |= selected.Engine == NavigationEngine.Navex;
+            triedVnav |= selected.Engine == NavigationEngine.Vnav;
+            var target = crystal;
+            if (flag is { } xz)
+            {
+                target = selected.Driver switch
+                {
+                    NavexNavigation first => first.FlagPoint(selected.Provider, xz),
+                    VnavNavigation second => second.FlagPoint(selected.Provider),
+                    _ => null,
+                };
+                if (target is not { } point || Vector2.DistanceSquared(new(point.X, point.Z), xz) > 16)
+                    return GroundState.Pending;
+            }
+            if (target == null || !float.IsFinite(Vector3.DistanceSquared(position, target.Value)))
+                return GroundState.Pending;
+            binding = selected;
+            cancellation = new();
+            start = position;
+            destination = target.Value;
+            deadline = now + 6000;
+            try { query = selected.Driver.Calculate(selected.Provider, position, destination, cancellation.Token); }
+            catch (NavigationDeclined) { return Next(); }
+            Status = $"{selected.Name} 正在计算地面路径。";
+            return GroundState.Pending;
+        }
+
+        var state = navigation.Poll(true);
+        if (!navigation.IsCurrent(active)) return Stop("地面寻路插件已更换。");
+        if (route != null)
+        {
+            if (!state.CanContinue(active.Engine, false, active.Driver.Owns(active.Provider, route)))
+                return Stop("地面路线已结束或其他导航接管，未再次提交。");
+            return GroundState.Pending;
+        }
+        if (query == null || now >= deadline || Vector3.DistanceSquared(position, start) > 1 ||
+            !state.CanContinue(active.Engine, true, false))
+            return Stop("算路超时、当前位置或导航状态已变化。");
+        if (!query.IsCompleted) return GroundState.Pending;
+        if (query.IsCanceled || !state.CanSubmit(active.Engine)) return Stop("算路已取消或其他导航正在工作。");
+        if (query.IsFaulted || !Valid(query.Result, destination)) return Next();
+        var points = query.Result.ToList();
+        if (!navigation.Poll(true).CanSubmit(active.Engine) || !navigation.IsCurrent(active))
+            return Stop("提交前导航状态已变化。");
+        route = points;
+        var movement = active.Driver.Move(active.Provider, points);
+        if (!movement.IsCompletedSuccessfully || !active.Driver.Owns(active.Provider, points))
+            return Stop("地面移动未获确认，已停止。");
+        Status = $"{active.Name} 正在沿地面路径前进。";
+        return GroundState.Pending;
+    }
+
+    internal static bool Valid(IReadOnlyList<Vector3> points, Vector3 destination) =>
+        points is { Count: > 0 and <= 4096 } && points.All(static p => float.IsFinite(p.LengthSquared())) &&
+        Vector3.DistanceSquared(points[^1], destination) <= 9;
+
+    private GroundState Next()
+    {
+        Release();
+        return GroundState.Pending;
+    }
+
+    private GroundState Stop(string reason)
+    {
+        Status = reason;
+        return GroundState.Stopped;
+    }
+
+    internal void Release()
+    {
+        var old = binding;
+        binding = null;
+        try
+        {
+            cancellation?.Cancel();
+            if (query != null)
+                _ = query.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            if (old is not { } active) return;
+            var current = navigation.IsCurrent(active);
+            if (active.Driver is NavexNavigation navex) navex.Abandon(current ? active.Provider : null);
+            else if (current && route != null && active.Driver.Owns(active.Provider, route))
+                active.Driver.Stop(active.Provider, route);
+        }
+        finally
+        {
+            cancellation?.Dispose();
+            cancellation = null;
+            route = null;
+            query = null;
+        }
     }
 }
