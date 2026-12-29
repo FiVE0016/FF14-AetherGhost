@@ -99,11 +99,11 @@ public sealed partial class Plugin : IDisposable
             try
             {
                 navigation.WorldVisit = new(pi, navigation, framework, commands, chat, preferences, condition, clientState,
-                    playerState, objects, data, gameGui, evaluator, log);
+                    playerState, objects, data, gameGui, evaluator, log, party);
             }
             catch (Exception ex) { log.Warning("[快速跨服] 加载失败。{Reason}", DiagnosticPrivacy.Error(ex)); }
             try { navigation.Flag = new(pi, navigation, framework, clientState, playerState, objects, condition, chat, commands,
-                log, preferences, data, gameGui); }
+                log, preferences, data, gameGui, party); }
             catch (Exception ex) { log.Warning("[前往旗标] 加载失败。{Reason}", DiagnosticPrivacy.Error(ex)); }
         }
         try

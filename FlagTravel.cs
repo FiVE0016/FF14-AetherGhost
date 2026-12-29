@@ -45,13 +45,14 @@ internal sealed partial class FlagTravel : IDisposable
     private int fare;
     private long deadline, next;
     private bool disposed, cancel;
+    private bool mayTeleport, rerouting;
     internal bool Busy { get; private set; }
     internal bool Registered { get; }
     internal string Status { get; private set; } = "在地图上插旗后点击前往，再次点击或手动移动可停止。";
 
     internal FlagTravel(IDalamudPluginInterface pi, NavigationManager navigation, IFramework framework,
         IClientState client, IPlayerState player, IObjectTable objects, ICondition flags, IChatGui chat,
-        ICommandManager commands, IPluginLog log, ToolboxPreferences prefs, IDataManager data, IGameGui gui)
+        ICommandManager commands, IPluginLog log, ToolboxPreferences prefs, IDataManager data, IGameGui gui, IPartyList party)
     {
         this.pi = pi;
         this.navigation = navigation;
@@ -65,7 +66,7 @@ internal sealed partial class FlagTravel : IDisposable
         this.log = log;
         this.prefs = prefs;
         this.data = data;
-        crystals = new(data, objects, client, flags, gui);
+        crystals = new(data, objects, client, flags, gui, party);
         path = pi.GetIpcSubscriber<uint, Vector3, float, bool, Dictionary<string, object>, Task>("MappingTheRealm.PathToArea");
         mine = pi.GetIpcSubscriber<bool>("MappingTheRealm.IsPathingForCaller");
         stop = pi.GetIpcSubscriber<Task>("MappingTheRealm.StopAsync");
@@ -126,7 +127,7 @@ internal sealed partial class FlagTravel : IDisposable
 
     private void Update(long now)
     {
-        if (stopping != null)
+        if (stopping != null && !rerouting)
         {
             if (stopping.IsCompleted && route is { IsCompleted: true })
                 Finish(stopping.IsCompletedSuccessfully ? "已停止前往旗标。" : "行程已结束，停止请求未能确认。");
@@ -143,6 +144,17 @@ internal sealed partial class FlagTravel : IDisposable
         if (flags[ConditionFlag.LoggingOut] || !loading && !client.IsLoggedIn ||
             (route != null || ground != null || transfer != null) && player.ContentId != 0 && player.ContentId != character)
         { End("角色状态已变化。"); return; }
+        if (mayTeleport && route is { IsCompleted: false } && crystals.InParty)
+        {
+            if (!SameProvider() || !mine.InvokeFunc()) { Finish("行程归属已变化，未重新规划。"); return; }
+            mayTeleport = false;
+            rerouting = true;
+            stopping = stop.InvokeFunc();
+            Observe(stopping);
+            deadline = now + 30_000;
+            Status = "已组队，正在撤销原路线，随后改用个人交通。";
+            return;
+        }
         if (now < next) return;
         next = now + 200;
         if (loading || local == null || player.ContentId == 0 || player.CurrentWorld.RowId == 0)
@@ -156,6 +168,19 @@ internal sealed partial class FlagTravel : IDisposable
             flags[ConditionFlag.BoundByDuty] || flags[ConditionFlag.BoundByDuty56] || flags[ConditionFlag.BoundByDuty95] ||
             flags[ConditionFlag.Crafting] || flags[ConditionFlag.Gathering] || flags[ConditionFlag.TradeOpen])
         { End("处于战斗、副本或其他受限状态。"); return; }
+        if (rerouting)
+        {
+            if (stopping is not { IsCompleted: true } || route is not { IsCompleted: true }) return;
+            if (!stopping.IsCompletedSuccessfully || !SameProvider() || !OriginalFlag())
+            { Finish("停止结果、导航插件或原旗标已变化，未重新规划。"); return; }
+            if (flags[ConditionFlag.Casting] || flags[ConditionFlag.Occupied] || crystals.ConfirmPending) return;
+            route = stopping = null;
+            provider = null;
+            submittedEndpoint = null;
+            rerouting = false;
+            Launch(local.Position);
+            return;
+        }
         if (transfer is { } waiting)
         {
             if (client.TerritoryType == waiting.Origin) return;
@@ -298,6 +323,7 @@ internal sealed partial class FlagTravel : IDisposable
         if (!sameZone && realm == null && surface && !mounted && zone.Map.RowId == map &&
             snapshot.Select(NavigationMode.PreferRealm) is NavigationEngine.Navex or NavigationEngine.Vnav)
         {
+            if (crystals.InParty) { End("组队时不发起大水晶传送，其他跨区交通需要 MappingTheRealm。"); return; }
             fare = prefs.Current.FlagFare;
             var direct = FlagRoute.Direct(crystals.Read(), territory, target, fare);
             if (direct == null) { End("没有符合费用设置的直达大水晶，其他跨区交通需要 MappingTheRealm。"); return; }
@@ -323,6 +349,7 @@ internal sealed partial class FlagTravel : IDisposable
             data.GetExcelSheet<Lumina.Excel.Sheets.Mount>().GetRowOrDefault((uint)preferred) != null);
         var options = FlagRoute.Options(fare, mount, sameZone);
         if (!SameProvider()) { End("前往旗标需要兼容的 MappingTheRealm。"); return; }
+        mayTeleport = FlagRoute.ConfigureTeleport(options, crystals.InParty);
         character = player.ContentId;
         world = player.CurrentWorld.RowId;
         route = path.InvokeFunc(territory, FlagRoute.Center(target), FlagRoute.Radius, false, options);
@@ -383,6 +410,7 @@ internal sealed partial class FlagTravel : IDisposable
     private void Finish(string reason)
     {
         Busy = cancel = false;
+        mayTeleport = rerouting = false;
         route = stopping = null;
         transfer = null;
         provider = null;

@@ -33,6 +33,15 @@ internal static class FlagRoute
     internal static int ResolveMount(int mount, bool unlocked) =>
         mount > 0 && !unlocked ? Roulette : mount;
 
+    // Shared by flag travel and the approach to a world-visit hub. An
+    // omitted setting can inherit a teleport-enabled MTR profile. Keep the
+    // resulting permission on the route so a late party join can revoke it.
+    internal static bool ConfigureTeleport(Dictionary<string, object> options, bool grouped)
+    {
+        if (grouped) options["UseAetherytes"] = false;
+        return !options.TryGetValue("UseAetherytes", out var value) || value is not false;
+    }
+
     // PathToMapFlag cannot carry a policy. PathToArea with includeHeight=false
     // resolves the floor in the destination zone, but would silently pick ward 1.
     internal static bool NeedsWard(bool sameZone, uint intendedUse) => !sameZone && intendedUse == 13;

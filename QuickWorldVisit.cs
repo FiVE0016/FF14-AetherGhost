@@ -47,6 +47,9 @@ internal sealed partial class QuickWorldVisit : IDisposable
     private (uint Id, uint Territory) hub;
     private VisitWorld target;
     private Task? route;
+    private Task? partyStop;
+    private bool mayTeleport;
+    private long stopDeadline;
     private GroundLeg? ground;
     private readonly Wayfinder.AetheryteTravel crystals;
     private Wayfinder.AetheryteQuote? transfer;
@@ -60,7 +63,8 @@ internal sealed partial class QuickWorldVisit : IDisposable
 
     internal QuickWorldVisit(IDalamudPluginInterface pi, NavigationManager navigation, IFramework framework,
         ICommandManager commands, IChatGui chat, ToolboxPreferences prefs, ICondition flags, IClientState client,
-        IPlayerState player, IObjectTable objects, IDataManager data, IGameGui gui, ISeStringEvaluator evaluator, IPluginLog log)
+        IPlayerState player, IObjectTable objects, IDataManager data, IGameGui gui, ISeStringEvaluator evaluator, IPluginLog log,
+        IPartyList party)
     {
         this.navigation = navigation;
         this.framework = framework;
@@ -72,7 +76,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
         this.player = player;
         this.objects = objects;
         this.gui = gui;
-        crystals = new(data, objects, client, flags, gui);
+        crystals = new(data, objects, client, flags, gui, party);
         this.log = log;
         worlds = WorldVisitCatalog.Build(data.GetExcelSheet<World>());
         menu = new(gui, objects, player, client, flags, data, evaluator, worlds.Select(w => w.Name).ToHashSet(StringComparer.Ordinal));
@@ -193,6 +197,18 @@ internal sealed partial class QuickWorldVisit : IDisposable
             return;
         }
         if (now >= deadline) { End(submitted ? "游戏仍可能在排队，请查看原生跨界窗口。" : "行程超时，未重试。"); return; }
+        if (mayTeleport && route is { IsCompleted: false } && crystals.InParty)
+        {
+            if (provider == null || provider != navigation.VisitProvider || !stopGate.Matches(provider) || !Owns())
+            { End("无法核实原跨服路线归属，未重新规划。"); return; }
+            mayTeleport = false;
+            partyStop = stop.InvokeFunc();
+            Observe(partyStop);
+            stopDeadline = now + 30_000;
+            Stage("已组队，正在撤销原路线，随后改用个人交通。");
+            return;
+        }
+        if (partyStop != null && now >= stopDeadline) { End("等待原路线结束超时，未请求传送。"); return; }
         if (now < next) return;
         next = now + 150;
         if (loading || player.ContentId == 0)
@@ -209,6 +225,16 @@ internal sealed partial class QuickWorldVisit : IDisposable
         { End("当前处于战斗、副本、剧情或受限状态。"); return; }
         if (!submitted && !menu.Submitted && !menu.DailyPending && player.CurrentWorld.RowId != source)
         { End("当前服务器已变化，停止之前的请求。"); return; }
+        if (partyStop != null)
+        {
+            if (!partyStop.IsCompleted || route is not { IsCompleted: true }) return;
+            if (!partyStop.IsCompletedSuccessfully || provider == null || provider != navigation.VisitProvider)
+            { End("停止结果或导航插件已变化，未重新规划。"); return; }
+            if (flags[ConditionFlag.Casting] || flags[ConditionFlag.Occupied] || crystals.ConfirmPending) return;
+            partyStop = route = null;
+            provider = null;
+            requested = now;
+        }
         if (transfer is { } direct)
         {
             if (now - requested >= 90_000) { End("等待直达大水晶超时，未重复传送。"); return; }
@@ -326,6 +352,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
         if (client.TerritoryType != hub.Territory && canWalk && navigation.VisitProvider == null &&
             snapshot.Select(NavigationMode.PreferRealm) is NavigationEngine.Navex or NavigationEngine.Vnav)
         {
+            if (crystals.InParty) { End("组队时不发起大水晶传送，其他跨区路线需要 MappingTheRealm。"); return; }
             var fare = prefs.Current.FlagFare;
             var quote = FlagRoute.Direct(crystals.Read(), hub.Territory, default, fare, hub.Id);
             if (quote == null) { End("没有符合费用设置的直达大水晶，其他跨区路线需要 MappingTheRealm。"); return; }
@@ -344,7 +371,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
         mineGate.Handler is Func<bool> && stopGate.Handler is Func<Task> &&
         pathGate.Handler?.Method.GetParameters() is { Length: 4 } args &&
         args[3].ParameterType.FullName == "MappingTheRealm.Ipc.MovementOptions" &&
-        (client.TerritoryType != hub.Territory || FlagRoute.Compatible(p, args[3].ParameterType));
+        (client.TerritoryType != hub.Territory && !crystals.InParty || FlagRoute.Compatible(p, args[3].ParameterType));
 
     private void Launch()
     {
@@ -362,6 +389,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
             ? FlagRoute.Options(FlagRoute.FreeOnly, FlagRoute.Inherit, true)
             : new Dictionary<string, object> { ["QueueIfBusy"] = false, ["ReplaceOwnRoute"] = false };
         trip["LandAndDismount"] = true;
+        mayTeleport = FlagRoute.ConfigureTeleport(trip, crystals.InParty);
         route = path.InvokeFunc(hub.Territory, hub.Id, 0f, trip);
         Observe(route);
         Stage($"MTR 正在前往{HubLabel(hub.Id)}大水晶，目的服为{target.Name}。");
@@ -383,13 +411,14 @@ internal sealed partial class QuickWorldVisit : IDisposable
         try
         {
             ground?.Release();
-            if (route is { IsCompleted: false } && provider != null && stopGate.Matches(provider) && Owns())
+            if (partyStop == null && route is { IsCompleted: false } && provider != null && stopGate.Matches(provider) && Owns())
                 Observe(stop.InvokeFunc());
         }
         catch (Exception ex) { log.Warning("[快速跨服] 未尝试全局停止。{Reason}", DiagnosticPrivacy.Error(ex)); }
         Stage(reason);
         ground = null;
-        route = null;
+        route = partyStop = null;
+        mayTeleport = false;
         provider = null;
         menu.Reset();
         lastTrace = "";
