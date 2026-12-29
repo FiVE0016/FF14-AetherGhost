@@ -60,20 +60,15 @@ internal static unsafe class NativeLayerTests
 
     private static void CheckMinimapFrame(Action<bool, string> check)
     {
-        check(MapFront < Panel.Normal && MapBack > Panel.Normal,
-            "minimap uses the two layers adjacent to ordinary game windows");
-        check(MinimapIndexMatches(false, 5, 73, 4, 164) && MinimapIndexMatches(true, 3, 271, 4, 164) &&
-            !MinimapIndexMatches(false, 0, 377, 4, 164) && !MinimapIndexMatches(true, 5, 73, 4, 164),
-            "index fallback requires both the intended adjacent layer and the CN index direction");
-        check(!MinimapIndexMatches(true, 3, 193, 4, 193) && !MinimapIndexMatches(false, 5, 0, 4, 193) &&
-            !MinimapIndexMatches(true, 3, ushort.MaxValue, 4, 164) && !MinimapIndexMatches(false, 5, 73, 3, 164),
-            "reject invalid, equal and non-ordinary fallback comparisons");
+        check(MapFront < Panel.Normal && TopIndexMatches(3, 271, 4, 164) &&
+            !TopIndexMatches(5, 73, 4, 164) && !TopIndexMatches(3, 193, 4, 193) &&
+            !TopIndexMatches(3, ushort.MaxValue, 4, 164), "front check still requires a valid later draw");
         var map = new Unit(54, 54);
         var hud = new Unit(28, 28);
         MinimapFrame frame = default;
         frame.Record(hud, 4, 164, false);
         frame.Record(map, 0, 377, true);
-        check(frame.AfterHud(map, 0) == true && MapBack != 0, "observed CN layer 0 draws too late for bottom");
+        check(frame.AfterHud(map, 0) == true, "observed CN layer 0 draws too late for bottom");
         frame = default;
         frame.Record(hud, 4, 194, false);
         frame.Record(map, 3, 275, true);
@@ -109,38 +104,10 @@ internal static unsafe class NativeLayerTests
         frame.Record(map, 6, 41, true);
         frame.Record(hud, 5, 73, false);
         frame.Record(new Unit(2, 2), 4, 131, false);
-        check(frame.AfterHud(map, 6) == false && MinimapIndexMatches(false, 6, 41, 5, 73) &&
-            MinimapIndexMatches(false, 6, 41, 4, 131) && !MinimapIndexMatches(false, 6, 86, 5, 73),
-            "the deeper placement must draw before both HUD layers");
-        MinimapBackCheck guard = default;
-        guard.Observe(true, false, false);
-        guard.Observe(true, true, true);
-        check(!guard.Blocked, "allow native layer and drawing to settle");
-        guard.Observe(true, true, false);
-        guard.Pause();
-        for (int i = 0; i < 100; ++i) guard.Observe(true, false, false);
-        check(!guard.Blocked, "a confirmed layer survives a cutscene with only other HUD callbacks");
-        guard.Observe(true, true, false);
-        guard.Observe(true, true, true);
-        guard.Observe(true, true, true);
-        guard.Pause();
-        guard.Observe(true, true, true);
-        check(!guard.Blocked, "hiding the HUD breaks a run of conflicting draws");
-        guard.Observe(true, true, true);
-        guard.Observe(true, true, true);
-        check(guard.Blocked, "three real conflicting draws still invalidate a verified layer");
-
-        guard = default;
-        guard.Observe(true, false, false);
-        guard.Observe(true, false, false);
-        guard.Pause();
-        guard.Observe(true, false, false);
-        guard.Observe(false, false, false);
-        guard.Observe(true, false, false);
-        guard.Observe(true, false, false);
-        check(!guard.Blocked, "a transition or missing HUD breaks initial failure counting");
-        guard.Observe(true, false, false);
-        check(guard.Blocked, "a first placement that never draws with visible HUD still falls back");
+        check(frame.AfterHud(map, 6) == false, "the old deeper layer precedes both HUD layers");
+        frame = default;
+        frame.Record(map, 12, 0, true);
+        check(frame.HasMap(map, 12) && !frame.HasReference, "a first draw needs no other HUD present");
 
         AtkUnitBase native = default;
         native.Flags1A1 = 1;
@@ -174,7 +141,9 @@ internal static unsafe class NativeLayerTests
         "JobHudBLM0\0"u8.CopyTo(gauge.Name);
         ref var normal = ref layers[4 - offset];
         ref var front = ref layers[3 - offset];
-        ref var back = ref layers[5 - offset];
+        ref var back = ref layers[^1];
+        var floor = (uint)(layers.Length - 1 + offset);
+        gauge.Flags198 = floor << 16;
         normal.Entries[0] = &hud;
         normal.Entries[1] = &map;
         normal.Count = 2;
@@ -183,20 +152,24 @@ internal static unsafe class NativeLayerTests
         front.Entries[0] = &raised;
         front.Count = 1;
         var target = new Unit((nint)(&map), map.Id);
-        check(MinimapPlacement(layers, target, 4, true, true, out var saved, out var top, out var done) &&
+        check(MinimapPlacement(layers, target, 4, true, out var saved, out var top, out var done) &&
             !done && saved.OriginalPlace.Before.Id == hud.Id && top.Layer == 3 && top.Before.Id == raised.Id,
             "raise minimap after regular HUD, preserving its prior neighbor");
-        check(MinimapPlacement(layers, target, 4, false, true, out _, out var bottom, out _) &&
-            bottom.Layer == 5 && bottom.Before.Id == gauge.Id, "minimap respects gauge ordering");
-        check(MinimapPlacement(layers, target, 4, false, false, out _, out bottom, out _) &&
-            bottom.After.Id == gauge.Id, "minimap can precede unmanaged gauges");
+        check(MinimapPlacement(layers, target, 4, false, out _, out var bottom, out _) &&
+            bottom.Layer == floor && bottom.Before == default && bottom.After.Id == gauge.Id,
+            "bottom always precedes the first gauge regardless of its visibility");
+        back.Count = 0;
+        check(MinimapPlacement(layers, target, 4, false, out _, out bottom, out done) && !done &&
+            bottom.Layer == floor && bottom.After == default && bottom.Before == default,
+            "bottom goes straight to the final list when the list is empty");
+        back.Count = 1;
         normal.Count = 1;
         map.Flags198 = 3u << 16;
         front.Entries[1] = &map;
         front.Count = 2;
-        check(MinimapPlacement(layers, target, 3, true, true, out _, out _, out done) && done,
+        check(MinimapPlacement(layers, target, 3, true, out _, out _, out done) && done,
             "minimap already raised needs no additional move");
-        check(!MinimapPlacement(layers, target with { Id = 9 }, 3, false, true, out _, out _, out _),
+        check(!MinimapPlacement(layers, target with { Id = 9 }, 3, false, out _, out _, out _),
             "never restore recycled minimap identity");
 
         var label = $" (depth base {offset})";
@@ -204,7 +177,7 @@ internal static unsafe class NativeLayerTests
         after.Id = 5; other.Id = 6; edge.Id = 7; gauge2.Id = 8;
         after.Flags198 = 4u << 16;
         other.Flags198 = 8u << 16;
-        edge.Flags198 = gauge2.Flags198 = 5u << 16;
+        edge.Flags198 = gauge2.Flags198 = floor << 16;
         "JobHudWAR0\0"u8.CopyTo(gauge2.Name);
         // Empty slots and units in transition must never become positioning anchors.
         map.Flags198 = 4u << 16;
@@ -223,42 +196,42 @@ internal static unsafe class NativeLayerTests
         back.Entries[4] = default;
         back.Entries[5] = &edge;
         back.Count = 6;
-        check(MinimapPlacement(layers, target, 4, true, true, out saved, out top, out done) &&
+        check(MinimapPlacement(layers, target, 4, true, out saved, out top, out done) &&
             !done && top.Before.Id == raised.Id && top.After == default &&
             saved.Target == target && saved.OriginalLayerIndex == 4 - offset &&
             saved.OriginalPlace.Layer == 4 && saved.OriginalPlace.Before.Id == hud.Id &&
             saved.OriginalPlace.After.Id == after.Id, "sparse lists preserve both valid minimap neighbors" + label);
-        check(MinimapPlacement(layers, target, 4, false, true, out _, out bottom, out done) &&
-            !done && bottom.Before.Id == gauge2.Id && bottom.After.Id == edge.Id,
-            "skip only live leading gauges despite holes in the back layer" + label);
-        check(!MinimapPlacement(layers, target with { Address = (nint)(&after) }, 4, true, true, out _, out _, out _),
+        check(MinimapPlacement(layers, target, 4, false, out _, out bottom, out done) &&
+            !done && bottom.Before == default && bottom.After.Id == gauge.Id,
+            "always precede all gauges despite holes in the back layer" + label);
+        check(!MinimapPlacement(layers, target with { Address = (nint)(&after) }, 4, true, out _, out _, out _),
             "same minimap ID with a different address is not sufficient" + label);
         map.Flags198 = 2u << 16;
-        check(!MinimapPlacement(layers, target, 4, true, true, out _, out _, out _),
+        check(!MinimapPlacement(layers, target, 4, true, out _, out _, out _),
             "reject a minimap whose own depth is stale" + label);
         map.Flags198 = 4u << 16;
         normal.Entries[4] = &map;
-        check(!MinimapPlacement(layers, target, 4, true, true, out _, out _, out _),
+        check(!MinimapPlacement(layers, target, 4, true, out _, out _, out _),
             "reject duplicate minimap in source" + label);
         normal.Entries[4] = default;
         front.Entries[1] = &map;
-        check(!MinimapPlacement(layers, target, 4, true, true, out _, out _, out _),
+        check(!MinimapPlacement(layers, target, 4, true, out _, out _, out _),
             "a second minimap reference in destination is not an unrelated stale entry" + label);
         replacement.Id = map.Id;
         replacement.Flags198 = 3u << 16;
         front.Entries[1] = &replacement;
-        check(!MinimapPlacement(layers, target, 4, true, true, out _, out _, out _),
+        check(!MinimapPlacement(layers, target, 4, true, out _, out _, out _),
             "a recycled minimap ID in destination cannot be used as a neighbor" + label);
         front.Entries[1] = default;
         front.Count = 256;
-        check(!MinimapPlacement(layers, target, 4, true, true, out _, out _, out _),
+        check(!MinimapPlacement(layers, target, 4, true, out _, out _, out _),
             "physical capacity, not the number of valid neighbors, limits cross-layer moves" + label);
         front.Count = 257;
-        check(!MinimapPlacement(layers, target, 4, true, true, out _, out _, out _),
+        check(!MinimapPlacement(layers, target, 4, true, out _, out _, out _),
             "invalid minimap destination count" + label);
         front.Count = 3;
         normal.Count = 257;
-        check(!MinimapPlacement(layers, target, 4, true, true, out _, out _, out _),
+        check(!MinimapPlacement(layers, target, 4, true, out _, out _, out _),
             "invalid minimap source count" + label);
         normal.Count = 6;
 
@@ -267,7 +240,7 @@ internal static unsafe class NativeLayerTests
         front.Entries[0] = &map;
         front.Entries[1] = &raised;
         map.Flags198 = 3u << 16;
-        check(MinimapPlacement(layers, target, 3, true, true, out _, out _, out done) && done,
+        check(MinimapPlacement(layers, target, 3, true, out _, out _, out done) && done,
             "other elevated siblings must not trigger endless reordering" + label);
         map.DrawOrderIndex = 270;
         raised.DrawOrderIndex = 300;
@@ -276,89 +249,74 @@ internal static unsafe class NativeLayerTests
         raised.AppliedVisibilityState = raised.VisibilityState =
             AtkUnitBaseVisibilityState.Show | AtkUnitBaseVisibilityState.TransitionComplete;
         "_PartyList\0"u8.CopyTo(raised.Name);
-        check(MinimapPlacement(layers, target, 3, true, true, out _, out var lift, out done) && !done &&
+        check(MinimapPlacement(layers, target, 3, true, out _, out var lift, out done) && !done &&
             lift.Before.Id == raised.Id && lift.After == default, "top choice checks same-layer HUD draws too" + label);
         raised.DrawOrderIndex = 260;
         front.Entries[0] = &raised;
         front.Entries[1] = &map;
-        check(MinimapPlacement(layers, target, 3, true, true, out _, out _, out done) && done,
+        check(MinimapPlacement(layers, target, 3, true, out _, out _, out done) && done,
             "an invalid trailing slot does not displace a topmost minimap" + label);
-        check(MinimapPlacement(layers, target, 3, false, true, out var lowered, out bottom, out done) &&
-            !done && lowered.OriginalPlace.Layer == 3 && lowered.DestinationDepth == 5 &&
-            bottom.Before.Id == gauge2.Id && bottom.After.Id == edge.Id,
+        check(MinimapPlacement(layers, target, 3, false, out var lowered, out bottom, out done) &&
+            !done && lowered.OriginalPlace.Layer == 3 && lowered.DestinationDepth == floor &&
+            bottom.Before == default && bottom.After.Id == gauge.Id,
             "lower the same minimap from its temporary front layer" + label);
         var owned = saved with { DestinationDepth = lowered.DestinationDepth };
         front.Entries[1] = default;
         back.Entries[4] = &map;
-        map.Flags198 = 5u << 16;
-        check(MinimapPlacement(layers, target, 5, false, true, out _, out _, out done) && done,
-            "already below ordinary HUD and after both gauges" + label);
-
+        map.Flags198 = floor << 16;
+        check(MinimapPlacement(layers, target, floor, false, out _, out bottom, out done) && !done &&
+            bottom.After.Id == gauge.Id && bottom.Before == default, "last layer alone is not first position" + label);
+        back.Entries[4] = &gauge;
+        back.Entries[0] = &map;
+        check(MinimapPlacement(layers, target, floor, false, out _, out _, out done) && done,
+            "already in the first slot of the final list" + label);
+        map.DrawOrderIndex = 0;
+        gauge.Alpha = 255;
+        gauge.Flags1A1 = 1;
+        gauge.AppliedVisibilityState = gauge.VisibilityState =
+            AtkUnitBaseVisibilityState.Show | AtkUnitBaseVisibilityState.TransitionComplete;
+        gauge.DrawOrderIndex = 1;
+        check(InspectFloor(layers, &map).Later == 2, "visibility audit includes a gauge and the foreground" + label);
+        map.DrawOrderIndex = 7;
+        check(InspectFloor(layers, &map).Earlier == 1, "audit reports an earlier gauge without raising the map" + label);
+        gauge.DrawOrderIndex = ushort.MaxValue;
+        check(InspectFloor(layers, &map).Unknown == 1, "invalid draw order is reported separately" + label);
+        map.DrawOrderIndex = 0;
         // At a zone transition the old plugin may be unable to restore before
         // unload. A new load must recover only the same live minimap.
         var packed = PackMinimap(owned, 31);
-        var resumed = ResumeMinimap(layers, target, 5, 31, packed, false);
+        var resumed = ResumeMinimap(layers, target, floor, 31, packed, false);
         check(resumed == owned && MinimapRestore(layers, resumed!, out var restored) && restored == saved.OriginalPlace,
             "hot reload while fading preserves the original ordinary layer and neighbors" + label);
-        check(ResumeMinimap(layers, target, 5, 33, packed, false) == null &&
-            ResumeMinimap(layers, target with { Id = 11 }, 5, 31, packed, true) == null &&
-            ResumeMinimap(layers, target, 5, 31, [], true) == null &&
-            ResumeMinimap(layers, target, 5, 31, null, false) == null,
+        check(ResumeMinimap(layers, target, floor, 33, packed, false) == null &&
+            ResumeMinimap(layers, target with { Id = 11 }, floor, 31, packed, true) == null &&
+            ResumeMinimap(layers, target, floor, 31, [], true) == null &&
+            ResumeMinimap(layers, target, floor, 31, null, false) == null,
             "never adopt a stale parent, another addon, invalid hand-off or unowned original" + label);
-        var legacy = ResumeMinimap(layers, target, 5, 31, null, true);
+        var legacy = ResumeMinimap(layers, target, floor, 31, null, true);
         check(legacy != null && MinimapRestore(layers, legacy, out var fallback) &&
             fallback == new Place(4, default, default), "pre-upgrade depth restored without guessing sibling IDs" + label);
 
-        map.DrawOrderIndex = 88;
-        edge.DrawOrderIndex = 76;
-        edge.Alpha = 255;
-        edge.Flags1A1 = 1;
-        edge.AppliedVisibilityState = edge.VisibilityState =
-            AtkUnitBaseVisibilityState.Show | AtkUnitBaseVisibilityState.TransitionComplete;
-        "_ActionBar01\0"u8.CopyTo(edge.Name);
-        check(MinimapPlacement(layers, target, 5, false, true, out _, out var align, out done) &&
-            !done && align.Layer == MapBehindHud && align.After == default && align.Before == default,
-            "same-depth HUD conflict changes layer without moving or renumbering siblings" + label);
-        "QuickPanel\0"u8.CopyTo(edge.Name);
-        check(MinimapPlacement(layers, target, 5, false, true, out _, out var underPanel, out done) &&
-            !done && underPanel.Layer == MapBehindHud, "the bottom map also yields to a visible quick panel" + label);
-        "_ActionBar01\0"u8.CopyTo(edge.Name);
-        ref var behind = ref layers[6 - offset];
-        behind.Count = 256;
-        check(!MinimapPlacement(layers, target, 5, false, true, out _, out _, out _),
-            "a full lower layer cannot accept the map" + label);
-        behind.Count = 0;
-        check(!MinimapPlacement(layers[..(6 - offset)], target, 5, false, true, out _, out _, out _),
-            "a missing lower layer is never indexed" + label);
-        back.Entries[4] = default;
-        behind.Entries[0] = &map;
-        behind.Count = 1;
-        map.Flags198 = 6u << 16;
-        map.DrawOrderIndex = 40;
-        var deeper = owned with { DestinationDepth = 6 };
-        check(MinimapPlacement(layers, target, 6, false, true, out _, out _, out done) && done &&
-            MinimapPlacement(layers, target, 6, true, true, out _, out var raisedAgain, out done) &&
-            !done && raisedAgain.Layer == 3, "stay below HUD without oscillating and allow switching to top" + label);
-        check(MinimapPlacement(layers, target, 6, false, true, out _, out var retreat, out done, false) &&
-            !done && retreat.Layer == 5, "unverified deeper layer falls back to the normal bottom" + label);
-        check(ResumeMinimap(layers, target, 6, 31, PackMinimap(deeper, 31), false) == deeper &&
-            ResumeMinimap(layers, target, 6, 31, null, true) == null &&
-            MinimapRestore(layers, deeper, out var original) && original == saved.OriginalPlace,
-            "deep placement survives reload with original neighbours and never adopts an unowned layer" + label);
-        behind.Entries[0] = default;
-        behind.Count = 0;
-        back.Entries[4] = &map;
-        map.Flags198 = 5u << 16;
-        map.DrawOrderIndex = 88;
-        edge.DrawOrderIndex = 92;
-        check(MinimapPlacement(layers, target, 5, false, true, out _, out var proven, out done, true, true) &&
-            !done && proven.Layer == MapBehindHud, "observed draw order takes priority over cached indexes" + label);
-        check(MinimapPlacement(layers, target, 5, false, true, out _, out _, out done) && done,
-            "no repeated moves after real order is correct" + label);
-        edge.DrawOrderIndex = 76;
-        edge.Alpha = 0;
-        check(MinimapPlacement(layers, target, 5, false, true, out _, out _, out done) && done,
-            "transparent sibling never pulls the map into an ordering loop" + label);
+        for (int k = 5; k < floor; k++)
+        {
+            ref var intermediate = ref layers[k - offset];
+            back.Entries[0] = default;
+            intermediate.Entries[0] = &map;
+            intermediate.Count = 1;
+            map.Flags198 = (uint)k << 16;
+            check(MinimapPlacement(layers, target, (uint)k, false, out _, out var last, out done) && !done &&
+                last.Layer == floor && last.After.Id == gauge2.Id, "no intermediate depth counts as bottom " + k + label);
+            if (k is 5 or 6)
+            {
+                var old = saved with { DestinationDepth = (uint)k };
+                check(ResumeMinimap(layers, target, (uint)k, 31, PackMinimap(old, 31), false) == old,
+                    "recover prior minimap release across hot reload" + label);
+            }
+            intermediate.Entries[0] = default;
+            intermediate.Count = 0;
+        }
+        back.Entries[0] = &map;
+        map.Flags198 = floor << 16;
         check(MinimapRestore(layers, owned, out var restore) && restore == saved.OriginalPlace &&
             restore.Layer == 4 && restore.Before.Id == hud.Id && restore.After.Id == after.Id,
             "restoring the minimap after two moves uses its initial native neighbors" + label);

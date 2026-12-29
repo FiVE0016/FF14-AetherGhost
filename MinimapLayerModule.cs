@@ -32,7 +32,6 @@ internal sealed class MinimapLayerModule : IDisposable
     private string? reported;
     private Unit observed;
     private MinimapFrame drawing, sample;
-    private MinimapBackCheck backCheck;
     private static readonly string[] References = [Name, "ChatLog", "ChatLogPanel_0", "_ActionBar", "_PartyList",
         "_ActionBar01", "_ActionBar02", "_ActionBar03", "_ActionBar04", "_ActionBar05", "_ActionBar06",
         "_ActionBar07", "_ActionBar08", "_ActionBar09", "_ActionCross", "_ParameterWidget", "_MainCommand", "_TargetInfo",
@@ -88,13 +87,13 @@ internal sealed class MinimapLayerModule : IDisposable
         if (disposed || sender.IsFrameworkUnloading) return;
         // A check only runs every 300 ms. Keep one complete intervening frame,
         // never merge draws from two frames even if the game skips a HUD pass.
-        sample.Consider(drawing);
+        if (mode == MinimapLayer.Bottom) sample = drawing;
+        else sample.Consider(drawing);
         drawing = default;
         var requested = Preferences.Current.MinimapOrder;
         if (!announced || mode != requested)
         {
             mode = requested;
-            backCheck = default;
             announced = true;
             AppDomain.CurrentDomain.SetData(OrderKey, mode == MinimapLayer.Top ? 3 : mode == MinimapLayer.Bottom ? 5 : 4);
             sample = default;
@@ -106,7 +105,7 @@ internal sealed class MinimapLayerModule : IDisposable
         var now = Environment.TickCount64;
         if (now < nextCheck) return;
         if (failures > 3) failures = 0;
-        nextCheck = now + 300;
+        nextCheck = now + (mode == MinimapLayer.Bottom ? 100 : 300);
         var frame = sample;
         sample = default;
         try { Refresh(mode, frame); }
@@ -127,7 +126,6 @@ internal sealed class MinimapLayerModule : IDisposable
 
     private void Wait(string reason)
     {
-        backCheck.Pause();
         Status = reason;
         if (reported == reason) return;
         reported = reason;
@@ -175,7 +173,6 @@ internal sealed class MinimapLayerModule : IDisposable
         if (observed != target)
         {
             observed = target;
-            backCheck = default;
             failures = 0;
             reported = null;
             var previous = ResumeMinimap(manager->DepthLayers, target, addon->DepthLayer, addon->ParentId, carry,
@@ -190,7 +187,7 @@ internal sealed class MinimapLayerModule : IDisposable
             }
             else if (owned != null || carry != null) Remember(null);
         }
-        if (owned != null && addon->DepthLayer != owned.DestinationDepth) Remember(null);
+        if (owned != null && addon->DepthLayer != owned.DestinationDepth && requested == MinimapLayer.Original) Remember(null);
         if (requested == MinimapLayer.Original)
         {
             if (owned == null) { Status = Native; return; }
@@ -209,23 +206,10 @@ internal sealed class MinimapLayerModule : IDisposable
         bool top = requested == MinimapLayer.Top;
         var depth = addon->DepthLayer;
         var changing = (manager->Flags & AtkUnitManagerFlags.UnitListsChanged) != 0;
-        var drawn = frame.HasMap(target, depth);
-        var conflict = drawn && frame.HasReference && frame.AfterHud(target, depth) != false;
-        var deep = !top && depth == MapBehindHud && owned?.DestinationDepth == MapBehindHud;
-        // During cutscenes other HUDs may continue drawing while the
-        // client hides the map. Skip these samples even on the first move.
         if (!map.IsVisible || !top && !MinimapShown(addon)) { Wait("等待原生小地图显示。"); return; }
         if (reported == null) Report("初始", "核对当前顺序。", manager, addon);
-        if (!top && changing && depth is MapBack or MapBehindHud)
-        {
-            backCheck.Pause();
-            if (reported != "已核对") Report("待刷新", "等待游戏刷新绘制顺序。", manager, addon);
-            return;
-        }
-        if (deep) backCheck.Observe(frame.HasReference, drawn, conflict);
-        if (!MinimapPlacement(manager->DepthLayers, target, depth, top,
-            Preferences.Current.JobGaugesBehindUi, out var move, out var destination, out var placed,
-            !backCheck.Blocked, conflict))
+        if (!MinimapPlacement(manager->DepthLayers, target, depth, top, out var move,
+            out var destination, out var placed))
         {
             Report("未定位", "小地图所在的原生列表暂时无法调整。", manager, addon);
             return;
@@ -233,6 +217,20 @@ internal sealed class MinimapLayerModule : IDisposable
         if (placed)
         {
             failures = 0;
+            if (!top)
+            {
+                if (!frame.HasMap(target, depth))
+                {
+                    Report("置底待绘制", "小地图已在最底层首位，等待显示。", manager, addon);
+                    return;
+                }
+                var audit = InspectFloor(manager->DepthLayers, addon);
+                var stage = audit.Earlier > 0 ? "置底绘序待核对" :
+                    audit.Later == 0 || audit.Unknown > 0 ? "置底位置已核对" : "置底绘序已核对";
+                Status = $"原生第 {depth} 层首位。晚于小地图绘制 {audit.Later}，早于 {audit.Earlier}，绘序不明 {audit.Unknown}。";
+                if (stage != reported) Report(stage, Status, manager, addon);
+                return;
+            }
             if (changing)
             {
                 if (reported != "已核对") Report("待刷新", "等待游戏刷新绘制顺序。", manager, addon);
@@ -247,28 +245,22 @@ internal sealed class MinimapLayerModule : IDisposable
                         manager, addon, frame.ReferenceDepth, frame.ReferenceDraw);
                     return;
                 }
-                VerifyIndex(manager, addon, top, frame.HasReference);
+                VerifyIndex(manager, addon, frame.HasReference);
                 return;
             }
-            if (later != top)
+            if (!later.Value)
             {
-                Report("绘序不符", later.Value ? "小地图仍晚于普通界面绘制。" : "小地图仍早于普通界面绘制。",
+                Report("绘序不符", "小地图仍早于普通界面绘制。",
                     manager, addon, frame.ReferenceDepth, frame.ReferenceDraw);
                 return;
             }
-            Report("已核对", top ? "小地图晚于普通 HUD 绘制，已复查同层可见窗口。" : "小地图早于普通 HUD 绘制，已复查同层可见窗口。",
+            Report("已核对", "小地图晚于普通 HUD 绘制，已复查同层可见窗口。",
                 manager, addon, frame.ReferenceDepth, frame.ReferenceDraw);
             return;
         }
-        if (!top && depth == destination.Layer)
+        if (top && depth == destination.Layer && changing)
         {
-            if (deep) backCheck.Reject();
-            Report("同层冲突", "小地图仍与可见界面重叠，当前层无法继续下移。", manager, addon);
-            return;
-        }
-        if (depth == destination.Layer && changing)
-        {
-            Report("等待同层刷新", "同层窗口顺序变化，等待游戏重排后复核。", manager, addon);
+            Report("等待同层刷新", "等待游戏重排后复核。", manager, addon);
             return;
         }
         if (failures >= 3)
@@ -279,32 +271,46 @@ internal sealed class MinimapLayerModule : IDisposable
             return;
         }
         var snapshot = owned == null ? move : owned with { DestinationDepth = destination.Layer };
-        var byId = depth != destination.Layer && (failures == 0 || destination.Layer == MapBehindHud && failures == 1) &&
-            AtkUnitManager.MemberFunctionPointers.SetAddonDepthLayer != null;
+        var canMove = AtkUnitManager.MemberFunctionPointers.SetAddonDepthLayer != null;
+        var canPlace = AtkUnitManager.MemberFunctionPointers.SetAddonDepthLayerAndOrder != null;
+        var byId = depth != destination.Layer && canMove &&
+            (top ? failures == 0 : destination.After.Id == 0 && failures == 0 || failures == 1 || !canPlace);
         var accepted = byId ? manager->SetAddonDepthLayer(target.Id, destination.Layer) :
-            AtkUnitManager.MemberFunctionPointers.SetAddonDepthLayerAndOrder != null &&
-            manager->SetAddonDepthLayerAndOrder(addon, destination.Layer, destination.Before.Id, destination.After.Id);
+            canPlace && manager->SetAddonDepthLayerAndOrder(addon, destination.Layer, destination.Before.Id, destination.After.Id);
+        // The CN client can reject same-layer changes. Reinsert only the
+        // minimap, via its adjacent list, before this framework update ends.
+        // Re-read both lists after changing layers; never reuse a stale peer.
+        if (!top && depth == destination.Layer && (!accepted || failures != 0) &&
+            canMove && canPlace && observed == target)
+        {
+            var layers = manager->DepthLayers;
+            if (layers.Length > 1 && layers[^2].Count < layers[^2].Entries.Length &&
+                manager->SetAddonDepthLayer(target.Id, depth - 1) && observed == target)
+            {
+                Remember(snapshot with { DestinationDepth = depth - 1 }, addon->ParentId);
+                accepted = MinimapPlacement(layers, target, depth - 1, false,
+                    out _, out var fresh, out _) && fresh.Layer == depth &&
+                    manager->SetAddonDepthLayerAndOrder(addon, depth, 0, fresh.After.Id);
+            }
+        }
         if (accepted && observed == target) Remember(snapshot, addon->ParentId);
         ++failures;
-        if (!accepted && destination.Layer == MapBehindHud && failures >= 2)
-            backCheck.Reject();
         if (observed == target)
             Report((byId ? "跨层" : "按邻居排序") + (accepted ? "已提交" : "被拒绝"),
-                byId ? "正在核对小地图显示顺序。" :
-                    $"正在核对小地图与同层窗口的绘制顺序（前邻 {destination.Before.Id}，后邻 {destination.After.Id}）。", manager, addon);
+                accepted ? $"等待核对第 {destination.Layer} 层的实际位置。" : "游戏暂未接受调整，将重新核对。", manager, addon);
     }
 
-    private unsafe void VerifyIndex(RaptureAtkUnitManager* manager, AtkUnitBase* addon, bool top, bool hasReference)
+    private unsafe void VerifyIndex(RaptureAtkUnitManager* manager, AtkUnitBase* addon, bool hasReference)
     {
         for (var i = 1; i < References.Length; ++i)
         {
             var window = gameGui.GetAddonByName(References[i]);
             if (window.IsNull || !window.IsReady || !window.IsVisible || window.Name != References[i]) continue;
             var hud = (AtkUnitBase*)window.Address;
-            if (!MinimapIndexMatches(top, addon->DepthLayer, addon->DrawOrderIndex, hud->DepthLayer, hud->DrawOrderIndex))
+            if (!TopIndexMatches(addon->DepthLayer, addon->DrawOrderIndex, hud->DepthLayer, hud->DrawOrderIndex))
                 continue;
             Report(hasReference ? "仅收到参照绘制" : "缺少参照绘制",
-                top ? "已核对上层位置和绘制索引，尚无同帧绘制记录。" : "已核对下层位置和绘制索引，尚无同帧绘制记录。",
+                "已核对上层位置和绘制索引，尚无同帧绘制记录。",
                 manager, addon, hud->DepthLayer, hud->DrawOrderIndex);
             return;
         }

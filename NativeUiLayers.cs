@@ -10,34 +10,10 @@ internal static unsafe class NativeUiLayers
 {
     internal sealed record Move(string Name, Unit Target, Place OriginalPlace, int OriginalLayerIndex, uint DestinationDepth);
 
-    // Use actual PreDraw callbacks, without relying on numeric index ranges.
-    // On CN ordinary windows draw on layer 4. Lower layer numbers draw later.
-    internal const uint MapFront = 3, MapBack = 5, MapBehindHud = 6;
-
-    // Only try the extra layer after a proven conflict. Reject it for the
-    // lifetime of this addon if normal HUD draws repeatedly contradict it.
-    internal struct MinimapBackCheck
-    {
-        private int badFrames;
-        private bool verified;
-        internal bool Blocked { get; private set; }
-        internal void Reject() => Blocked = true;
-        internal void Pause() => badFrames = 0;
-        internal void Observe(bool reference, bool mapDrawn, bool conflict)
-        {
-            if (Blocked) return;
-            // Once this map has actually drawn behind the HUD, missing a
-            // callback is not evidence of an unusable layer. Only a new
-            // series of visibly conflicting draws can disprove that order.
-            if (!reference || verified && !mapDrawn) { Pause(); return; }
-            if (mapDrawn && !conflict)
-            {
-                verified = true;
-                Pause();
-            }
-            else if (++badFrames >= 3) Reject();
-        }
-    }
+    // On CN the native lists draw from highest depth to lowest. "Top" still
+    // targets the foreground HUD; "Bottom" always owns the first slot of the
+    // final native list. Neither the number of HUDs nor a conflict selects it.
+    internal const uint MapFront = 3;
 
     internal static bool MinimapShown(AtkUnitBase* map) =>
         map->IsVisible && map->Alpha != 0 && map->UiFlagsHideCount == 0 && map->NumBlockingAddons == 0 &&
@@ -67,7 +43,7 @@ internal static unsafe class NativeUiLayers
                 depth = layer;
                 map = ++sequence;
             }
-            else if (layer is QuickPanelOrder.Normal or MapBack)
+            else if (layer is QuickPanelOrder.Normal or 5)
             {
                 // Only ordinary HUD names have a listener. A hotbar may
                 // move to layer 5 without changing its identity.
@@ -84,19 +60,40 @@ internal static unsafe class NativeUiLayers
             map > last ? true : map < first ? false : null;
     }
 
-    // A separate, weaker result for UI states with no complete PreDraw pair.
-    // Require both a managed depth and the index direction observed on CN.
-    internal static bool MinimapIndexMatches(bool top, uint depth, ushort draw, uint otherDepth, ushort other) =>
-        otherDepth is QuickPanelOrder.Normal or MapBack && (top ? depth == MapFront : depth is MapBack or MapBehindHud) &&
-        draw is > 0 and < ushort.MaxValue && other is > 0 and < ushort.MaxValue &&
-        (top ? draw > other : draw < other);
+    internal static bool TopIndexMatches(uint depth, ushort draw, uint otherDepth, ushort other) =>
+        otherDepth is QuickPanelOrder.Normal or 5 && depth == MapFront &&
+        draw is > 0 and < ushort.MaxValue && other is > 0 and < ushort.MaxValue && draw > other;
+
+    // Audit every native layer after placement. A missing drawing pass or a
+    // stale index is not a reason to raise the map back to an ordinary layer.
+    internal readonly record struct FloorAudit(int Later, int Earlier, int Unknown);
+    internal static FloorAudit InspectFloor(Span<AtkUnitList> layers, AtkUnitBase* map)
+    {
+        int later = 0, earlier = 0, unknown = 0;
+        var index = map->DrawOrderIndex;
+        foreach (ref var layer in layers)
+        {
+            if (layer.Count > layer.Entries.Length) { unknown++; continue; }
+            for (var i = 0; i < layer.Count; i++)
+            {
+                var peer = layer.Entries[i].Value;
+                if (peer == null || peer == map || !peer->IsReady || !peer->IsVisible ||
+                    peer->Alpha == 0 || peer->UiFlagsHideCount != 0) continue;
+                var draw = peer->DrawOrderIndex;
+                if (index == ushort.MaxValue || draw == ushort.MaxValue || draw == index) unknown++;
+                else if (draw < index) earlier++;
+                else later++;
+            }
+        }
+        return new(later, earlier, unknown);
+    }
 
     // Some HUD lists contain placeholders and siblings in transition. Only
     // resolve live neighbours on the requested layer. Never use a cached pointer.
     private static bool MapList(ref AtkUnitList layer, uint depth, Unit map, Span<Unit> items,
-        out int count, out int position, out int gauges)
+        out int count, out int position)
     {
-        count = gauges = 0;
+        count = 0;
         position = -1;
         if (layer.Count > layer.Entries.Length || layer.Count > items.Length) return false;
         var entries = layer.Entries;
@@ -111,7 +108,6 @@ internal static unsafe class NativeUiLayers
                 position = count;
             }
             if (unit->Id == 0 || unit->DepthLayer != depth) continue;
-            if (count == gauges && unit->Name.StartsWith("JobHud"u8)) ++gauges;
             items[count++] = new((nint)unit, unit->Id);
         }
         return true;
@@ -139,48 +135,42 @@ internal static unsafe class NativeUiLayers
     }
 
     internal static bool MinimapPlacement(Span<AtkUnitList> layers, Unit map, uint depth,
-        bool top, bool gaugesBehind, out Move move, out Place destination, out bool placed,
-        bool allowBehindHud = true, bool frameConflict = false)
+        bool top, out Move move, out Place destination, out bool placed)
     {
         move = null!;
         destination = default;
         placed = false;
         Span<Unit> items = stackalloc Unit[256];
-        if (depth > MapBehindHud ||
-            !LocateMinimap(layers, map, depth, out var source, out _) ||
-            !TryBackLayer(source, depth, out var back) ||
-            !MapList(ref layers[source], depth, map, items, out var count, out var position, out _) ||
+        if (!LocateMinimap(layers, map, depth, out var source, out _) ||
+            !TryBackLayer(source, depth, out var offset) ||
+            !MapList(ref layers[source], depth, map, items, out var count, out var position) ||
             position < 0) return false;
         var original = Original(depth, items[..count], position);
-        // The native layer-change call rejects same-layer neighbour requests.
-        // Keep the original HUD layer when possible. After a real conflict move
-        // the map alone one layer below, not the other HUDs sharing its layer.
-        var deeper = !top && allowBehindHud && (depth == MapBehindHud || depth == MapBack &&
-            (frameConflict || ConflictingPeer((AtkUnitBase*)map.Address, items[..count], false) != default));
-        var nextDepth = top ? MapFront : deeper ? MapBehindHud : MapBack;
-        var target = (int)(nextDepth - back);
+        var target = top ? (int)(MapFront - offset) : layers.Length - 1;
+        var nextDepth = (uint)target + offset;
         if ((uint)target >= layers.Length ||
-            !MapList(ref layers[target], nextDepth, map, items, out count, out var current, out var gauges) ||
-            (source != target && (layers[target].Count == items.Length || current >= 0))) return false;
+            !MapList(ref layers[target], nextDepth, map, items, out count, out var current) ||
+            source != target && (layers[target].Count >= items.Length || current >= 0)) return false;
         var list = items[..count];
-        var first = gaugesBehind ? gauges : 0;
-        // Depth alone is insufficient if an ordinary window shares the layer.
-        // Reorder only against visible peers with a verified draw index. Never
-        // chase the end of a list containing overlays, placeholders or gauges.
-        if (source == target)
+        if (!top)
         {
-            var anchor = ConflictingPeer((AtkUnitBase*)map.Address, list, top);
-            if (anchor == default) { placed = true; return true; }
-            destination = top ? new(nextDepth, anchor, default) : new(nextDepth, default, anchor);
+            // Include every live sibling, even a hidden widget, a job gauge
+            // or a windowless addon. An empty layer needs no anchor.
+            if (source == target && current == 0) { placed = true; return true; }
+            destination = new(nextDepth, default, list.IsEmpty ? default : list[0]);
         }
-        else
-            destination = top ? new Place(nextDepth, list.IsEmpty ? default : list[^1], default)
-                              : BehindUi(nextDepth, list, first);
+        else if (source == target)
+        {
+            var anchor = TopPeer((AtkUnitBase*)map.Address, list);
+            if (anchor == default) { placed = true; return true; }
+            destination = new(nextDepth, anchor, default);
+        }
+        else destination = new(nextDepth, list.IsEmpty ? default : list[^1], default);
         move = new("_NaviMap", map, original, source, nextDepth);
         return true;
     }
 
-    private static Unit ConflictingPeer(AtkUnitBase* map, ReadOnlySpan<Unit> list, bool top)
+    private static Unit TopPeer(AtkUnitBase* map, ReadOnlySpan<Unit> list)
     {
         var index = map->DrawOrderIndex;
         if (index is 0 or ushort.MaxValue) return default;
@@ -194,9 +184,9 @@ internal static unsafe class NativeUiLayers
                 !other->IsReady || !other->IsVisible || other->Alpha == 0 || other->UiFlagsHideCount != 0)
                 continue;
             var order = other->DrawOrderIndex;
-            if (order is 0 or ushort.MaxValue || (top ? order <= index : order >= index)) continue;
+            if (order is 0 or ushort.MaxValue || order <= index) continue;
             var name = other->Name;
-            if (name.StartsWith("JobHud"u8) || top && QuickPanelOrder.MatchesName(name)) continue;
+            if (name.StartsWith("JobHud"u8) || QuickPanelOrder.MatchesName(name)) continue;
             if (other->WindowNode == null && !QuickPanelOrder.MatchesName(name) &&
                 !name.StartsWith("_MainCommand\0"u8) && !name.StartsWith("_ActionBar"u8) &&
                 !name.StartsWith("_ActionCross"u8) && !name.StartsWith("ChatLog"u8) &&
@@ -218,8 +208,7 @@ internal static unsafe class NativeUiLayers
     internal static Move? ResumeMinimap(Span<AtkUnitList> layers, Unit target, uint depth, ushort parent,
         long[]? data, bool adoptLegacy)
     {
-        if (depth is not (MapFront or MapBack or MapBehindHud) ||
-            !LocateMinimap(layers, target, depth, out var source, out _) ||
+        if (!LocateMinimap(layers, target, depth, out var source, out _) ||
             !TryBackLayer(source, depth, out var offset)) return null;
         var regular = (int)(QuickPanelOrder.Normal - offset);
         if ((uint)regular >= layers.Length) return null;
@@ -232,7 +221,7 @@ internal static unsafe class NativeUiLayers
         }
         // Upgrade from builds without a reload hand-off: this CN addon's native
         // layer is 4. Never invent original neighbour IDs, or adopt on Original.
-        if (!adoptLegacy || data != null || depth == MapBehindHud) return null;
+        if (!adoptLegacy || data != null || depth is not (MapFront or 5 or 6) && source != layers.Length - 1) return null;
         return new("_NaviMap", target, new(QuickPanelOrder.Normal, default, default), regular, depth);
     }
 
@@ -245,7 +234,7 @@ internal static unsafe class NativeUiLayers
         if ((uint)index >= layers.Length || !TryBackLayer(index, prior.Layer, out var back) ||
             !LocateMinimap(layers, move.Target, move.DestinationDepth, out var source, out _) ||
             !TryBackLayer(source, move.DestinationDepth, out var actual) || actual != back ||
-            !MapList(ref layers[index], prior.Layer, move.Target, items, out var count, out _, out _) ||
+            !MapList(ref layers[index], prior.Layer, move.Target, items, out var count, out _) ||
             (source != index && layers[index].Count >= items.Length)) return false;
         var list = items[..count];
         place = new(prior.Layer, list.Contains(prior.Before) ? prior.Before : default,
