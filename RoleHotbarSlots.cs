@@ -112,7 +112,9 @@ internal sealed unsafe class RoleHotbarSlots(RoleActionCatalog catalog)
         if (index >= SlotsPerBar || offset % sizeof(HotbarSlot) != 0 ||
             missing[bar * SlotsPerBar + index] != slot->CommandId) return;
         output->IconId = RoleActionCatalog.MissingIcon;
-        output->ActionAvailable1 = output->ActionAvailable2 = output->ActionTargetSatisfied = false;
+        // Full-strength artwork on the render copy only. The original action
+        // and its actual eligibility are still owned by the game.
+        output->ActionAvailable1 = output->ActionAvailable2 = output->ActionTargetSatisfied = true;
         output->DrawAnts = output->IsTransformationActionUsable = false;
         output->CooldownMode = output->CooldownSeconds = 0;
         output->CooldownPercent = output->LastCooldownPercent = output->ChargePercent = output->LastChargePercent = 0;
