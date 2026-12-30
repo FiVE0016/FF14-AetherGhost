@@ -10,7 +10,7 @@ internal sealed unsafe class RoleHotbarSlots(RoleActionCatalog catalog)
     private const int Bars = 18, SlotsPerBar = 16;
     private readonly record struct Replacement(int Bank, uint Source, uint Applied);
     private readonly Replacement[] changed = new Replacement[Bars * SlotsPerBar];
-    private readonly uint[] missing = new uint[Bars * SlotsPerBar];
+    private readonly (HotbarSlotType Type, uint Id)[] missing = new (HotbarSlotType, uint)[Bars * SlotsPerBar];
     private uint displayJob;
     internal int Replaced { get; private set; }
     internal int Missing { get; private set; }
@@ -54,20 +54,29 @@ internal sealed unsafe class RoleHotbarSlots(RoleActionCatalog catalog)
                 ref var prior = ref changed[index];
                 ref readonly var source = ref saved[i];
                 var slot = live[bar].GetHotbarSlot((uint)i);
-                if (source.CommandType != HotbarSlotType.Action || slot->CommandType != HotbarSlotType.Action ||
-                    slot->UsesGeneralDragDropType)
+                if (source.CommandType is not (HotbarSlotType.Action or HotbarSlotType.CraftAction) ||
+                    slot->CommandType != source.CommandType || slot->UsesGeneralDragDropType)
                 {
                     prior = default;
                     continue;
                 }
 
                 var id = source.CommandId;
-                var ours = prior.Applied != 0 && prior.Bank == bank && prior.Source == id && prior.Applied == slot->CommandId;
+                var craft = source.CommandType == HotbarSlotType.CraftAction;
+                var ours = !craft && prior.Applied != 0 && prior.Bank == bank && prior.Source == id && prior.Applied == slot->CommandId;
                 if (!ours) prior = default;
                 // Never take over transient commands from another plugin or from a drag in progress.
                 if (!ours && (!enabled || slot->CommandId != id)) continue;
-                var target = enabled ? catalog.Resolve(id, job, level) : id;
-                if (target == RoleActionCatalog.Unmanaged) continue;
+                var target = craft ? RoleActionCatalog.Unmanaged : enabled ? catalog.Resolve(id, job, level) : id;
+                if (target == RoleActionCatalog.Unmanaged)
+                {
+                    if (catalog.IsForeignSkill(id, job, craft))
+                    {
+                        missing[index] = (source.CommandType, id);
+                        ++Missing;
+                    }
+                    continue;
+                }
 
                 // An unmatched source is already impossible for this job to cast.
                 // Restore it before displaying the unavailable icon. No fake action ID.
@@ -82,7 +91,7 @@ internal sealed unsafe class RoleHotbarSlots(RoleActionCatalog catalog)
                 if (!enabled) continue;
                 if (target == 0)
                 {
-                    missing[index] = id;
+                    missing[index] = (source.CommandType, id);
                     ++Missing;
                 }
                 else
@@ -102,7 +111,8 @@ internal sealed unsafe class RoleHotbarSlots(RoleActionCatalog catalog)
     {
         if (displayJob == 0 || module == null || !module->ModuleReady || module->PvPHotbarsActive ||
             module->ActiveHotbarClassJobId != displayJob || slot == null || output == null ||
-            slot->CommandType != HotbarSlotType.Action || slot->CommandId == 0 || slot->UsesGeneralDragDropType) return;
+            slot->CommandType is not (HotbarSlotType.Action or HotbarSlotType.CraftAction) ||
+            slot->CommandId == 0 || slot->UsesGeneralDragDropType) return;
         var live = module->Hotbars;
         var delta = (byte*)slot - (byte*)live[0].GetHotbarSlot(0);
         if (delta < 0 || delta >= (long)Bars * sizeof(Hotbar)) return;
@@ -110,7 +120,7 @@ internal sealed unsafe class RoleHotbarSlots(RoleActionCatalog catalog)
         var offset = (int)(delta % sizeof(Hotbar));
         var index = offset / sizeof(HotbarSlot);
         if (index >= SlotsPerBar || offset % sizeof(HotbarSlot) != 0 ||
-            missing[bar * SlotsPerBar + index] != slot->CommandId) return;
+            missing[bar * SlotsPerBar + index] != (slot->CommandType, slot->CommandId)) return;
         output->IconId = RoleActionCatalog.MissingIcon;
         // Full-strength artwork on the render copy only. The original action
         // and its actual eligibility are still owned by the game.

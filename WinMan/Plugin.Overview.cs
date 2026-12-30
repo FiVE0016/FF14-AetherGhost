@@ -109,7 +109,7 @@ internal sealed partial class WindowManagerModule
         art?.Symbol(16, new(labelX + f * .45f, areaY), f, Muted);
         Label(new(labelX + f * 1.26f, areaY), state.Area, Text, space - f);
         if (ImGui.IsItemHovered() && state.LoggedIn)
-            ImGui.SetTooltip($"{state.Name}   {state.Job} Lv. {state.Level}\n{state.Area}");
+            ImGui.SetTooltip(state.ProfileTooltip(ShowCharacterName));
 
         var start = p + new Vector2(0, h);
         ImGui.SetCursorScreenPos(start);

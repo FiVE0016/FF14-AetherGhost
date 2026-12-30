@@ -16,6 +16,10 @@ internal sealed class OverviewStatus(IDalamudPluginInterface pi, IClientState cl
         bool BossMod = false, bool Reborn = false, bool WrathCombo = false, bool MappingTheRealm = false)
     {
         internal uint JobIcon => JobId == 0 ? 0 : 62000 + JobId;
+        internal string FooterText(bool showName) =>
+            !LoggedIn ? Name : showName ? $"守护者   {Name}    ·    {Area}" : Area;
+        internal string ProfileTooltip(bool showName) =>
+            (showName ? Name + "   " : "") + $"{Job} Lv. {Level}\n{Area}";
     }
 
     internal readonly record struct Entry(string Time, string Category, string Message);

@@ -6,7 +6,7 @@ namespace LocalToolkit;
 
 // Explicit PvE families reviewed on the CN client. A cooldown group alone is not
 // an identity: sprint, potions and unrelated GCD spells would otherwise overlap.
-internal sealed class RoleActionCatalog
+internal sealed class RoleActionCatalog(ExcelSheet<GameAction> actions)
 {
     internal const uint Unmanaged = uint.MaxValue;
     internal const uint MissingIcon = 135; // GeneralAction 38「目标·禁止」的图标，不绑定该指令。
@@ -20,10 +20,10 @@ internal sealed class RoleActionCatalog
 
     internal static RoleActionCatalog Build(ExcelSheet<GameAction> actions)
     {
-        var result = new RoleActionCatalog();
+        var result = new RoleActionCatalog(actions);
         void Add(Family family, int group, params ReadOnlySpan<uint> members)
         {
-            var targets = new Skill[43];
+            var targets = new Skill[44];
             var names = new List<string>();
             foreach (var id in members)
             {
@@ -86,8 +86,26 @@ internal sealed class RoleActionCatalog
         _ => true,
     };
 
-    // 0 means a managed button without an available action. Unmanaged buttons
-    // always pass through, including macros bearing a role action's icon.
+    // The nine families decide whether to swap the command. Other job skills
+    // can still need a display-only marker. Look up the actual skill, never a
+    // shared icon, recast group, target, MP cost or current availability.
+    internal ExcelSheet<CraftAction>? CraftActions { private get; set; }
+
+    internal bool IsForeignSkill(uint id, uint job, bool craft)
+    {
+        if (job is 0 or > 43 || id == 0) return false;
+        if (craft)
+        {
+            if (CraftActions?.GetRowOrDefault(id) is not { } recipe || recipe.ClassJobCategory.RowId == 0)
+                return false;
+            return !Includes(recipe.ClassJobCategory.Value, (int)job);
+        }
+        if (actions.GetRowOrDefault(id) is not { IsPvP: false } row || row.ClassJobCategory.RowId == 0 ||
+            (!row.IsPlayerAction && row.ClassJobLevel == 0)) return false;
+        return !Includes(row.ClassJobCategory.Value, (int)job);
+    }
+
+    // Zero means no available equivalent. Unmanaged forbids command replacement.
     internal uint Resolve(uint source, uint job, int level)
     {
         if (!byAction.TryGetValue(source, out var choices)) return Unmanaged;
@@ -110,10 +128,13 @@ internal sealed class RoleActionCatalog
     private static bool Includes(ClassJobCategory c, int job) => job switch
     {
         1 => c.GLA, 2 => c.PGL, 3 => c.MRD, 4 => c.LNC, 5 => c.ARC, 6 => c.CNJ, 7 => c.THM,
+        8 => c.CRP, 9 => c.BSM, 10 => c.ARM, 11 => c.GSM, 12 => c.LTW, 13 => c.WVR,
+        14 => c.ALC, 15 => c.CUL, 16 => c.MIN, 17 => c.BTN, 18 => c.FSH,
         19 => c.PLD, 20 => c.MNK, 21 => c.WAR, 22 => c.DRG, 23 => c.BRD, 24 => c.WHM,
         25 => c.BLM, 26 => c.ACN, 27 => c.SMN, 28 => c.SCH, 29 => c.ROG, 30 => c.NIN,
         31 => c.MCH, 32 => c.DRK, 33 => c.AST, 34 => c.SAM, 35 => c.RDM, 36 => c.BLU,
         37 => c.GNB, 38 => c.DNC, 39 => c.RPR, 40 => c.SGE, 41 => c.VPR, 42 => c.PCT,
+        43 => c.Unknown0, // CN ClassJob 43 (ClassJobCategory 203).
         _ => false,
     };
 }

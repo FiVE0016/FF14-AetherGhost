@@ -39,6 +39,7 @@ internal sealed unsafe class RoleHotbarModule : IDisposable
         this.interop = interop;
         this.log = log;
         Catalog = RoleActionCatalog.Build(data.GetExcelSheet<Lumina.Excel.Sheets.Action>());
+        Catalog.CraftActions = data.GetExcelSheet<Lumina.Excel.Sheets.CraftAction>();
         slots = new(Catalog);
         if (Catalog.Groups.Count == 0) throw new InvalidOperationException("无法核对职能技能组。");
         framework.Update += Update;

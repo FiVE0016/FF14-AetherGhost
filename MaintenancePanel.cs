@@ -143,7 +143,7 @@ internal static partial class MaintenancePanel
             DrawCombatOption(roleHotbar?.Preferences, roleHotbar?.Status, ToolboxHelp.AdaptRoleActions,
                 "按当前职业切换职能、复活和盾姿技能", static c => c.AdaptRoleActions,
                 static (c, value) => c.AdaptRoleActions = value, ref roleHotbarSaveError);
-            ImGui.TextWrapped("把组内任一技能拖到共享热键栏即可跨职业使用。没有对应技能、等级不足或青魔未装备对应法术时，显示原生「目标·禁止」图标。");
+            ImGui.TextWrapped("共享热键栏优先切换为本职业的同组技能。没有对应技能、同组技能等级不足、青魔未装备对应法术，或格子里是其他职业的技能时，显示不透明的「目标·禁止」图标。");
             if (roleHotbar is { Job: > 0 } && roleHotbar.Preferences.Current.AdaptRoleActions &&
                 ImGui.BeginTable("##RoleHotbarGroups", 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
             {

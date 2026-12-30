@@ -12,6 +12,7 @@ public sealed class Configuration : IPluginConfiguration
     [Newtonsoft.Json.JsonExtensionData]
     private IDictionary<string, Newtonsoft.Json.Linq.JToken>? legacyFields = null;
     public bool ShowWelcome { get; set; } = true;
+    public bool ShowCharacterName { get; set; } = true;
     public bool MemoryDiagnosticsEnabled { get; set; } = true;
     public bool MouseClickThrough { get; set; }
     // Replace on load. Populating a shared default would mutate other bindings via init setters.

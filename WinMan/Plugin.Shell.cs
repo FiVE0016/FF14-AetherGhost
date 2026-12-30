@@ -13,6 +13,7 @@ internal sealed partial class WindowManagerModule
     private readonly NavigationManager? navigation;
     private static readonly OverviewStatus.Snapshot Waiting = new();
     private OverviewStatus.Snapshot Player => overviewStatus?.Current ?? Waiting;
+    private bool ShowCharacterName => preferences?.Current.ShowCharacterName ?? true;
     private bool welcomePending, manualWelcome;
     private long welcomeStart;
     private string? appearanceError;
@@ -137,7 +138,8 @@ internal sealed partial class WindowManagerModule
         var caption = "点击跳过";
         Label(p + new Vector2(800 * scale - ImGui.CalcTextSize(caption).X * .5f, 754 * scale),
             caption, Text, size.X * .4f);
-        Label(p + new Vector2(58, 846) * scale, "守护者   " + avatar.Name, White, size.X * .65f);
+        if (ShowCharacterName)
+            Label(p + new Vector2(58, 846) * scale, "守护者   " + avatar.Name, White, size.X * .65f);
         Label(p + new Vector2(1290, 846) * scale, "v" + DisplayVersion, Muted, size.X * .19f);
         return true;
     }
@@ -263,6 +265,10 @@ internal sealed partial class WindowManagerModule
                 if (preferences != null)
                 {
                     DrawTransparency();
+                    var showName = ShowCharacterName;
+                    if (ToolboxUi.Toggle("显示当前角色名", ref showName))
+                        StoreAppearance(c => c.ShowCharacterName = showName);
+                    if (ImGui.IsItemHovered()) ImGui.SetTooltip("同时控制底栏、欢迎页和运行总览的角色名显示。");
                     DrawColorEditor();
                     DrawMousePreference(true);
                     var enabled = preferences.Current.ShowWelcome;

@@ -29,7 +29,7 @@ internal sealed partial class WindowManagerModule
         }
         else if (Tool(Glyph.Travel, close - new Vector2(2 * slot, 0), em, QuickWorldVisit.Title, IsSelected(ToolPage.WorldVisit)))
             SelectMenu(ToolPage.WorldVisit);
-        if (Tool(Glyph.Gear, new(right - slot * (wide ? .5f : 1.5f), first), em, "界面外观、颜色、透明度与鼠标穿透"))
+        if (Tool(Glyph.Gear, new(right - slot * (wide ? .5f : 1.5f), first), em, "界面外观、角色名、颜色、透明度与鼠标穿透"))
             openAppearance = true;
         if (wide) right -= slot;
         var manual = IsSelected(ToolPage.Manual);
@@ -179,8 +179,7 @@ internal sealed partial class WindowManagerModule
             ImGui.SetClipboardText("/windowfix");
             copiedUntil = Environment.TickCount64 + 2500;
         }
-        var state = Player;
-        var status = state.LoggedIn ? $"守护者   {state.Name}    ·    {state.Area}" : state.Name;
+        var status = Player.FooterText(ShowCharacterName);
         if (!wide) status += "    ·    v" + DisplayVersion;
         Icon(Glyph.Eye, new(pos.X + pad + .42f * em, mid), .9f * em, Muted);
         var text = new Vector2(pos.X + pad + 1.42f * em, mid);
