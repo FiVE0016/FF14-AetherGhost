@@ -30,7 +30,7 @@ internal static class OverlapRules
         new(OverlapKind.Both, "PvE 自动普攻", "DailyRoutines.AutoEnableAttack", "BossModReborn.AutoAutos",
             "BMR 会根据倒计时、友方目标等条件决定是否开始普攻。"),
         new(OverlapKind.Both, "PvE 自动普攻", "LocalToolkit.PveAutoAttack", "BossModReborn.AutoAutos",
-            "BMR 已管理普攻。需要机灵的目标保护时也可以改关 BMR 的普攻。"),
+            "BMR 已管理普攻。需要 AETHER GHOST 的目标保护时也可以改关 BMR 的普攻。"),
         new(OverlapKind.Both, "读条时限制移动", "DailyRoutines.AutoCastMovementLock", "BossModReborn.PreventMovingWhileCasting",
             "BMR 可结合走位处理读条，避免两套限制同时阻止起步。"),
         new(OverlapKind.Both, "目标死亡停读", "DailyRoutines.AutoCancelCast", "BossModReborn.CancelCastOnDeadTarget",

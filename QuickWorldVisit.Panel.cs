@@ -101,7 +101,7 @@ internal sealed partial class QuickWorldVisit
     private void DrawInns()
     {
         if (navigation.VisitNotice(panel: true) is { } notice) ImGui.TextWrapped(notice);
-        ImGui.TextWrapped("优先当前主城，在外地按已解锁主城的水晶报价选旅馆。可指定一家，MappingTheRealm 负责带路，机灵到前台后自动办理入住。");
+        ImGui.TextWrapped("优先当前主城，在外地按已解锁主城的水晶报价选旅馆。可指定一家，MappingTheRealm 负责带路，AETHER GHOST 到前台后自动办理入住。");
         ImGui.TextWrapped("沿用旗标坐骑和费用策略。组队时不用大水晶，旅馆本身免费，途中可能产生交通费。");
         var id = prefs.Current.TravelInn;
         var preferred = Inns.FirstOrDefault(r => r.Id == id);

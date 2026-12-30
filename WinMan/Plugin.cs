@@ -123,7 +123,7 @@ internal sealed partial class WindowManagerModule
         if (dredgen?.Open(topic) != true)
         {
             commandNotice = PluginNotice.Missing(pi, PluginNeed.Dredgen) ??
-                "德瑞捷（DREDGEN）联动接口暂不可用，请检查加载状态或输入 /dredgen 打开。";
+                "DREDGEN 联动接口暂不可用，请检查加载状态或输入 /dredgen 打开。";
             Show();
             return;
         }

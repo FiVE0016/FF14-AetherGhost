@@ -198,7 +198,7 @@ internal static partial class MaintenancePanel
             }
             finally { ImGui.EndDisabled(); }
             ToolboxHelp.Inline(ToolboxHelp.MinimapOrder);
-            ImGui.TextWrapped("德瑞捷的战术小地图和局内独立雷达跟随这里的设置。");
+            ImGui.TextWrapped("DREDGEN 的战术小地图和局内独立雷达跟随这里的设置。");
             ImGui.TextWrapped(minimapSaveError ?? minimap?.Status ?? "小地图层级未加载。");
         });
 
@@ -273,7 +273,7 @@ internal static partial class MaintenancePanel
                 ToolboxHelp.Inline(ToolboxHelp.AttackWithoutTarget);
                 ImGui.TextWrapped(attackWithoutTarget
                     ? "目标栏为空时，由已启动的 WrathCombo 或 BossMod 循环为攻击技能选敌。"
-                    : "目标栏为空时，机灵不接管选敌。其他插件仍可自行攻击。");
+                    : "目标栏为空时，AETHER GHOST 不接管选敌。其他插件仍可自行攻击。");
                 var support = targetPriority.PartySupportPriority;
                 ImGui.BeginDisabled(!enabled);
                 if (ToolboxUi.Toggle("选中队友时优先支援并继续攻击", ref support))

@@ -293,7 +293,7 @@ internal sealed partial class WindowManagerModule
             }
             Label(new(textX, cy - .73f * f), item.Title, White, span);
             var detail = available ? item.Description : missing == null ? "模块未就绪" :
-                missing.Contains("下载") ? "请下载德瑞捷" : "请启用德瑞捷";
+                missing.Contains("下载") ? "请下载 DREDGEN" : "请启用 DREDGEN";
             if (slim && available && ImGui.CalcTextSize(detail).X * .78f > span)
                 detail = on ? "已开启" : "已关闭";
             Label(new(textX, cy + .75f * f), detail, Muted, span);

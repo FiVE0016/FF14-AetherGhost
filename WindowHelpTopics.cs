@@ -169,10 +169,10 @@ internal static class WindowHelpTopics
         Commands: ["/windowfix toggleall", "/windowfix hideall", "/windowfix showall", "/windowfix"]);
 
     internal static readonly HelpTopic MouseClickThrough = new(
-        "允许鼠标穿透到游戏", "默认关闭。点击机灵窗口或组合标题栏时，阻止鼠标同时点到下面的游戏控件。",
+        "允许鼠标穿透到游戏", "默认关闭。点击 AETHER GHOST 窗口或组合标题栏时，阻止鼠标同时点到下面的游戏控件。",
         ["在顶部「外观」或「窗口管理 → 行为设置」开启穿透，鼠标可以直接操作下层游戏界面。",
-         "按住穿透操作键（默认 Ctrl）可临时操作窗口，可在「快捷键与热键栏」设置。也可以输入 /windowfix mouse 关闭穿透并打开机灵。"],
-        "只控制机灵自身的窗口和组合栏。组合内其他插件的页面由各插件自行处理。透明度不影响鼠标设置。",
+         "按住穿透操作键（默认 Ctrl）可临时操作窗口，可在「快捷键与热键栏」设置。也可以输入 /windowfix mouse 关闭穿透并打开 AETHER GHOST。"],
+        "只控制 AETHER GHOST 自身的窗口和组合栏。组合内其他插件的页面由各插件自行处理。透明度不影响鼠标设置。",
         ["/windowfix mouse"]);
 
     internal static readonly HelpTopic ShiftDock = new(

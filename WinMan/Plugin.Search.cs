@@ -38,7 +38,7 @@ internal sealed partial class WindowManagerModule
                     _ => "",
                 }, new());
             }
-            Add(ToolPage.Overview, "机灵外观", "外观", "界面透明度 欢迎页 开屏 接管系统菜单", new(Appearance: true));
+            Add(ToolPage.Overview, "AETHER GHOST 外观", "外观", "界面透明度 欢迎页 开屏 接管系统菜单", new(Appearance: true));
             for (var i = 0; i < WindowTabs.Length; i++)
                 Add(ToolPage.Windows, WindowTabs[i], "", "", new(Window: i));
             foreach (var tab in Enum.GetValues<CenterTab>())

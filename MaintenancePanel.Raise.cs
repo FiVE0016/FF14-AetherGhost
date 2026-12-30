@@ -23,12 +23,12 @@ internal static partial class MaintenancePanel
         var dutyOnly = config.AutoRaiseDutyOnly;
         if (ToolboxUi.Toggle("仅在副本内自动复活", ref dutyOnly)) manager.Change(c => c.AutoRaiseDutyOnly = dutyOnly);
         ToolboxHelp.Inline(ToolboxHelp.AutoRaiseDutyOnly);
-        if (dutyOnly) ImGui.TextWrapped("副本外不自动拉人，手动复活和宏照常。仅限制机灵及已接管的自动复活。");
+        if (dutyOnly) ImGui.TextWrapped("副本外不自动拉人，手动复活和宏照常。仅限制 AETHER GHOST 及已接管的自动复活。");
         if (!enabled)
         {
             manager.ChatEditor.Draw(manager);
             if (ImGui.SmallButton("打开 Daily 设置")) manager.OpenDailySettings();
-            ImGui.TextWrapped("机灵已停止协调。要恢复 Daily 复活重定向，请在「治疗职业技能优化」中重新开启复活子项。");
+            ImGui.TextWrapped("AETHER GHOST 已停止协调。要恢复 Daily 复活重定向，请在「治疗职业技能优化」中重新开启复活子项。");
             return;
         }
 

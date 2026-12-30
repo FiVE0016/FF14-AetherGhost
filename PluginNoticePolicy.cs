@@ -53,7 +53,7 @@ internal readonly record struct PluginNoticePolicy(PluginNeed Installed, PluginN
         PluginNeed.Daily => "Daily Routines",
         PluginNeed.Duty => "AutoDuty",
         PluginNeed.Quest => "Questionable",
-        PluginNeed.Dredgen => "德瑞捷（DREDGEN）",
+        PluginNeed.Dredgen => "DREDGEN",
         PluginNeed.Boss => "原版 BossMod 或 BossMod Reborn",
         // Recognise quest/duty submissions without suggesting those plugins as PvE rotations.
         PluginNeed.CastSource or PluginNeed.Rotation => "WrathCombo、原版 BossMod 或 BossMod Reborn",
@@ -71,7 +71,7 @@ internal readonly record struct PluginNoticePolicy(PluginNeed Installed, PluginN
         var installed = (Installed & need) != 0;
         var name = Name(need);
         if (need == PluginNeed.Dredgen && !installed)
-            return "请下载德瑞捷（DREDGEN）插件包，在卫月中安装并启用。";
+            return "请下载 DREDGEN 插件包，在卫月中安装并启用。";
         if (also != PluginNeed.None)
         {
             if (installed != ((Installed & also) != 0)) return Missing(need) + Missing(also);
