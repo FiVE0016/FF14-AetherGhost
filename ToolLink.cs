@@ -53,7 +53,7 @@ internal sealed record ToolLink(HelpTopic Topic, string Section, ToolPage Page, 
         Topic == WindowHelpTopics.MouseClickThrough ? "点击穿透 鼠标穿透" :
         Topic == ToolboxHelp.RaiseChatEnabled || Topic == ToolboxHelp.RaiseChatOptions ? "复活喊话 复活播报 拉人喊话 自动说话 对话框" :
         Topic == ToolboxHelp.AutoRaiseDutyOnly ? "副本外不自动复活 海都 野外拉人" :
-        Topic == ToolboxHelp.WorldVisit ? "一键旅行 一键跨服 快速跨服 yjkf kskf yjlx 传送 回旅馆 旅店 水晶收藏 前往旗标 转服 服务器 跨界传送 返回原服 世界访问 换服 大水晶 MTR 海都 太阳海岸 水晶塔" :
+        Topic == ToolboxHelp.WorldVisit ? "一键旅行 一键跨服 快速跨服 yjkf kskf yjlx 传送 个人房屋 部队房屋 个人公寓 地区 筛选 大国防联军 军营 冒险者分队 兵营 军票 人事负责人 陆行鸟 莫古力 猫小胖 豆豆柴 回旅馆 旅店 水晶收藏 前往旗标 转服 服务器 跨界传送 返回原服 世界访问 换服 大水晶 MTR 海都 太阳海岸 水晶塔" :
         Topic == ToolboxHelp.SmartEvade ? "自动位移 躲避机制 躲技能" : Header switch
         {
             "BossMod 联动" => "BMR BossMod Reborn 射程",

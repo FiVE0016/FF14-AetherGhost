@@ -14,7 +14,7 @@ internal sealed class NavigationFeatureAccess(IDalamudPluginInterface pi)
 
     private static bool Supports(string plugin, string key, Version? version) => plugin switch
     {
-        "Navex" => version is { Major: 1, Minor: 0, Build: 4 or 6 or 7, Revision: 0 } &&
+        "Navex" => version is { Major: 1, Minor: 0, Build: 4 or 6 or 7 or 8, Revision: 0 } &&
             key is "EnableDTR" or "ShowWaypoints",
         "vnavmesh" => version == new Version(0, 9, 5, 0) && key is "EnableDTR" or "ShowWaypoints",
         "MappingTheRealm" => version is { Major: 2, Minor: 0, Build: 0, Revision: 0 or 5 or 6 } && key == "UseSprint",

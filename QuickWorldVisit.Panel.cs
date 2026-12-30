@@ -6,16 +6,18 @@ namespace LocalToolkit;
 internal sealed partial class QuickWorldVisit
 {
     internal const string Title = "轨道转移";
-    private enum Page { Crystals, Inn, World, Flag }
+    private enum Page { Crystals, Inn, World, Flag, Company }
     private Page page;
     private static string CrystalKey(uint id) => id.ToString(System.Globalization.CultureInfo.InvariantCulture);
     internal void OpenTravelPage(bool world) => page = world ? Page.World : Page.Crystals;
     private string crystalFilter = "";
     private bool savedOnly, byPrice;
     private string filter = "";
+    private string? district;
+    private static readonly string[] Districts = ["", "陆行鸟", "莫古力", "猫小胖", "豆豆柴"];
     private string saveIssue = "";
     private static string HubLabel(uint id) => id switch { 2 => "森都", 9 => "沙都", 8 => "海都", _ => "自动" };
-    private string Name(uint id) => worlds.FirstOrDefault(w => w.Id == id).Name ?? "未知";
+    private string Name(uint id) => worlds.FirstOrDefault(w => w.Id == id).Label;
     internal IEnumerable<VisitWorld> Favorites => worlds.Where(w => prefs.Current.WorldFavorites?.Contains(w.Name) == true);
 
     private void Save(Action<Configuration> change)
@@ -30,7 +32,9 @@ internal sealed partial class QuickWorldVisit
 
     internal void Draw()
     {
-        ImGui.TextColored(ToolboxUi.Accent, $"当前 · {Name(player.CurrentWorld.RowId)}    原服 · {Name(player.HomeWorld.RowId)}");
+        ImGui.TextColored(ToolboxUi.Accent, $"当前 · {Name(player.CurrentWorld.RowId)}");
+        if (ImGui.GetContentRegionAvail().X > 33 * ImGui.GetFontSize()) ImGui.SameLine();
+        ImGui.TextUnformatted($"原服 · {Name(player.HomeWorld.RowId)}");
         ToolboxHelp.Inline(ToolboxHelp.WorldVisit);
         if (saveIssue.Length > 0) ImGui.TextWrapped(saveIssue);
         if (status.Length > 0) ImGui.TextWrapped(status);
@@ -49,7 +53,9 @@ internal sealed partial class QuickWorldVisit
 
         void Tab(Page value, string label)
         {
-            if (value != Page.Crystals) ImGui.SameLine();
+            if (value != Page.Crystals && ImGui.GetItemRectMax().X + ImGui.GetStyle().ItemSpacing.X +
+                ImGui.CalcTextSize(label).X + 2 * ImGui.GetStyle().FramePadding.X <=
+                ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X) ImGui.SameLine();
             var width = ImGui.CalcTextSize(label).X + 2 * ImGui.GetStyle().FramePadding.X;
             if (value == page) ImGui.PushStyleColor(ImGuiCol.Button, ToolboxUi.Selected);
             var selected = value == page;
@@ -58,6 +64,7 @@ internal sealed partial class QuickWorldVisit
         }
         Tab(Page.Crystals, "传送");
         Tab(Page.Inn, "回旅馆");
+        Tab(Page.Company, "大国防联军");
         Tab(Page.World, "跨服");
         Tab(Page.Flag, "旗标");
         ImGui.Separator();
@@ -86,7 +93,8 @@ internal sealed partial class QuickWorldVisit
             finally { ImGui.EndCombo(); }
         }
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("与旗标路线共用。旅馆会比较路线，指定水晶按实时报价直达。");
-        if (page == Page.Inn) DrawInns();
+        if (page == Page.Company) DrawCompany();
+        else if (page == Page.Inn) DrawInns();
         else DrawCrystals();
     }
 
@@ -119,16 +127,64 @@ internal sealed partial class QuickWorldVisit
         }
     }
 
+    private void DrawHousing()
+    {
+        ImGui.TextColored(ToolboxUi.Accent, "住宅直达");
+        var visiting = player.HomeWorld.RowId != player.CurrentWorld.RowId;
+        if (visiting) ImGui.TextWrapped("住宅传送需回到原服，可在「跨服」页一键回原服。");
+        var current = CurrentList;
+        var grouped = crystals.InParty;
+        var freeOnly = prefs.Current.FlagFare == FlagRoute.FreeOnly;
+        foreach (var kind in new[] { Wayfinder.Residence.Personal, Wayfinder.Residence.Company, Wayfinder.Residence.Apartment })
+        {
+            var name = kind == Wayfinder.Residence.Personal ? "个人房屋" :
+                kind == Wayfinder.Residence.Company ? "部队房屋" : "个人公寓";
+            var rows = current ? homes.Where(q => Kind(q) == kind).Take(2).ToArray() : [];
+            var q = rows.Length == 1 ? rows[0] : null;
+            var cost = !current ? "核对中" : q == null ? "不可用" : q.Cost == 0 ? "免费" : $"{q.Cost:N0} 金币";
+            var text = $"{name} · {cost}";
+            if (kind != Wayfinder.Residence.Personal && ImGui.GetItemRectMax().X + ImGui.CalcTextSize(text).X +
+                ImGui.GetStyle().FramePadding.X * 2 + ImGui.GetStyle().ItemSpacing.X <=
+                ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X) ImGui.SameLine();
+            ImGui.BeginDisabled(visiting || q == null || grouped || freeOnly && q.Cost != 0);
+            try
+            {
+                if (ImGui.Button(text) && q != null) BeginTravel(Trip.Crystal, quote: q);
+                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    ImGui.SetTooltip(!current ? "正在读取游戏传送列表。" : q == null ? "当前传送列表中没有唯一可用的" + name + "目的地。" :
+                        grouped ? "组队时不发起邀请传送。" : freeOnly && q.Cost > 0 ? "当前设置为不许付款。" :
+                        "传送到" + name + "的住宅区落点，使用游戏实时报价。");
+            }
+            finally { ImGui.EndDisabled(); }
+        }
+    }
+
     private void DrawCrystals()
     {
         var current = CurrentList;
         if (!current || Environment.TickCount64 >= refreshAt) refreshQuotes = true;
+        DrawHousing();
+        ImGui.Separator();
         if (ImGui.Button("刷新报价")) { refreshQuotes = true; refreshAt = 0; }
         ImGui.SameLine();
         ImGui.Checkbox("仅收藏", ref savedOnly);
         ImGui.SameLine();
         ImGui.Checkbox("按价格", ref byPrice);
-        ImGui.SetNextItemWidth(MathF.Min(ImGui.GetContentRegionAvail().X, ImGui.GetFontSize() * 27));
+        var em = ImGui.GetFontSize();
+        var span = ImGui.GetContentRegionAvail().X;
+        ImGui.SetNextItemWidth(MathF.Min(span, 12 * em));
+        if (ImGui.BeginCombo("##travelRegion", region == "" ? "全部地区" : region))
+        {
+            try
+            {
+                if (ImGui.Selectable("全部地区", region == "")) region = "";
+                foreach (var label in regionNames)
+                    if (ImGui.Selectable(label, region == label)) region = label;
+            }
+            finally { ImGui.EndCombo(); }
+        }
+        if (span > 32 * em) ImGui.SameLine();
+        ImGui.SetNextItemWidth(MathF.Min(ImGui.GetContentRegionAvail().X, em * 27));
         ImGui.InputTextWithHint("##crystalSearch", "搜索水晶名称、地图或编号", ref crystalFilter, 64);
         if (!current || available.Length == 0)
         {
@@ -140,7 +196,9 @@ internal sealed partial class QuickWorldVisit
         else ImGui.TextWrapped(prefs.Current.FlagFare == FlagRoute.FreeOnly
             ? "当前不许付款，仅能前往零金币水晶。"
             : "点击传送按游戏报价直接出发，可能消耗金币。游戏确认窗口由你处理。");
-        var (id, save) = CrystalList(available, areas, prefs.Current.TravelFavorites, crystalFilter.Trim(),
+        var rows = region.Length == 0 ? available :
+            available.Where(q => regions.GetValueOrDefault(q.Territory) == region).ToArray();
+        var (id, save) = CrystalList(rows, areas, prefs.Current.TravelFavorites, crystalFilter.Trim(),
             savedOnly, byPrice, grouped, prefs.Current.FlagFare == FlagRoute.FreeOnly);
         if (id == 0) return;
         if (save) Save(c =>
@@ -227,9 +285,25 @@ internal sealed partial class QuickWorldVisit
 
         ImGui.Spacing();
         var em = ImGui.GetFontSize();
+        var current = worlds.FirstOrDefault(w => w.Id == here);
+        var selected = district ?? "";
+        ImGui.TextDisabled("按原大区筛选，能否访问以游戏实时列表为准。");
+        foreach (var group in Districts)
+        {
+            var label = group == "" ? "全部" : group;
+            if (group == current.District) label += " · 当前";
+            if (group != "" && ImGui.GetItemRectMax().X + ImGui.CalcTextSize(label).X +
+                ImGui.GetStyle().FramePadding.X * 2 + ImGui.GetStyle().ItemSpacing.X <=
+                ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X) ImGui.SameLine();
+            var highlight = selected == group;
+            if (highlight) ImGui.PushStyleColor(ImGuiCol.Button, ToolboxUi.Selected);
+            try { if (ImGui.Button(label)) district = selected = group; }
+            finally { if (highlight) ImGui.PopStyleColor(); }
+        }
         ImGui.SetNextItemWidth(MathF.Min(24 * em, ImGui.GetContentRegionAvail().X));
         ImGui.InputTextWithHint("##worldSearch", "搜索服务器名称或编号", ref filter, 48);
-        var (world, favorite) = ServerList(worlds, prefs.Current.WorldFavorites, filter, home, here);
+        var visible = selected == "" ? worlds : worlds.Where(w => w.District == selected).ToArray();
+        var (world, favorite) = ServerList(visible, prefs.Current.WorldFavorites, filter.Trim(), home, here);
         if (world.Id == 0) return;
         if (!favorite) Request(world.Name);
         else Save(c => { if (!c.WorldFavorites.Add(world.Name)) c.WorldFavorites.Remove(world.Name); });
@@ -262,7 +336,7 @@ internal sealed partial class QuickWorldVisit
                 ImGui.BeginGroup();
                 try
                 {
-                    var label = w.Name + (w.Id == home ? " · 原服" : "");
+                    var label = w.Label + (w.Id == home ? " · 原服" : "");
                     var star = saved?.Contains(w.Name) == true;
                     var cell = ImGui.GetContentRegionAvail().X;
                     var gap = ImGui.GetStyle().ItemSpacing.X;

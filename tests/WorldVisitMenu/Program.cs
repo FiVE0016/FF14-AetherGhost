@@ -96,6 +96,37 @@ foreach (var pair in new[] { (Id: 1192u, Name: "水晶塔"), (Id: 1180u, Name: "
     Check(!Allows(0, party), "无目标编号不确认");
 }
 var catalog = WorldVisitCatalog.Build(worlds);
+foreach (var (group, count, example) in new[] { ("陆行鸟", 8, "拉诺西亚"), ("莫古力", 8, "白银乡"),
+    ("猫小胖", 7, "海猫茶屋"), ("豆豆柴", 5, "水晶塔") })
+    Check(catalog.Count(w => w.District == group) == count && catalog.Single(w => w.Name == example).District == group,
+        "合并数据中心后仍按原大区筛选 " + group);
+Check(new VisitWorld(0, "未知").District == "待核实", "未知服务器不冒充陆行鸟");
+foreach (var (id, region) in new[] { (2u, "黑衣森林"), (8u, "拉诺西亚"), (9u, "萨纳兰"), (216u, "尤卡图拉尔") })
+    Check(TravelCatalog.Region(game.Excel.GetSheet<Aetheryte>().GetRow(id).Territory.Value) == region, "地区 " + region);
+Check(TravelCatalog.Region(null) == "其他地区", "地区缺失仍可显示");
+var lobby = game.Excel.GetSheet<CustomTalk>().GetRow(721221);
+var prompt = game.Excel.GetSheet<RawRow>(name: "custom/003/" + lobby.Name.ToString()).Single(x =>
+    x.ReadStringColumn(0).ToString().EndsWith("_YESNO_Q")).ReadStringColumn(1).ToString();
+Check(CompanyStop.Confirm(prompt, true, false) && !CompanyStop.Confirm(prompt, false, false) &&
+    !CompanyStop.Confirm(prompt, true, true) && !CompanyStop.Confirm("是否提交？", true, false), "仅确认本次进军营");
+foreach (var point in CompanyStop.All)
+{
+    Check(point.CanEnter(point.Company, point.Zone, point.Door) &&
+        !point.CanEnter(0, point.Zone, point.Door) && !point.CanEnter(point.Company, point.Zone, point.Door + 1),
+        "军籍、入口和地区必须一致");
+    Check(game.Excel.GetSheet<TerritoryType>().GetRow(point.Barracks).PlaceName.Value.Name.ToString() == point.Name + "军营" &&
+        game.Excel.GetSheet<EObj>().GetRow(point.Door).Data.RowId == lobby.RowId, "军营入口 " + point.Name);
+    Check(game.Excel.GetSheet<ENpcResident>().GetRow(point.Officer).Singular.ToString() == point.Name + "人事负责人" &&
+        levels.Any(x => x.Territory.RowId == point.Zone && x.Object.RowId == point.Officer &&
+            Vector3.Distance(new(x.X, x.Y, x.Z), point.Desk) < .1f), "军票柜台 " + point.Name);
+    var bgPath = game.Excel.GetSheet<TerritoryType>().GetRow(point.Zone).Bg.ToString();
+    var file = point.Zone == 132 ? "planmap.lgb" : "planlive.lgb";
+    var bytes = game.GetFile("bg/" + bgPath[..(bgPath.LastIndexOf('/') + 1)] + file)!.Data;
+    var door = Enumerable.Range(48, bytes.Length - 51).Single(i => BitConverter.ToUInt32(bytes, i) == point.Door &&
+        BitConverter.ToInt32(bytes, i - 48) == 45);
+    Check(Vector3.Distance(point.Entrance, new(BitConverter.ToSingle(bytes, door - 36),
+        BitConverter.ToSingle(bytes, door - 32), BitConverter.ToSingle(bytes, door - 28))) < .1f, "军营坐标 " + point.Name);
+}
 Check(catalog.Length > 2, "国服候选列表");
 Check(catalog.DistinctBy(w => w.Name).Count() == catalog.Length && catalog.DistinctBy(w => w.Id).Count() == catalog.Length,
     "候选名称与编号唯一");

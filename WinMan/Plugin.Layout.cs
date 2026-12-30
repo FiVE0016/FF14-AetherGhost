@@ -122,7 +122,7 @@ internal sealed partial class WindowManagerModule
             ToolPage.Combat => "选敌、技能与输出循环",
             ToolPage.Support => "复活、治疗与队伍支援",
             ToolPage.Mobility => "寻路、站位与机制避险",
-            ToolPage.WorldVisit => "传送、回旅馆、跨服与旗标",
+            ToolPage.WorldVisit => "传送、住宅、旅馆、军营、跨服与旗标",
             ToolPage.Windows => "组合、页签与界面层级",
             ToolPage.Input => "按键绑定与热键栏",
             ToolPage.Items => "比价、修理与装备管理",

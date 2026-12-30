@@ -15,15 +15,19 @@ internal sealed partial class QuickWorldVisit
     private readonly ICallGateSubscriber<uint, Vector3, float, bool, Dictionary<string, object>, Task> toDesk;
     private readonly NavigationChannel deskGate;
     private readonly bool travelRegistered;
-    private enum Trip { None, Inn, Crystal }
+    private enum Trip { None, Inn, Crystal, Company }
     private Trip journey;
     private InnRoom[]? rooms;
     private InnRoom destinationRoom;
     private string argument = "";
     private Quote? chosenCrystal;
     private bool sawLoading;
-    private Quote[] available = [];
-    private Dictionary<uint, string> areas = [];
+    private Quote[] available = [], homes = [];
+    private static Wayfinder.Residence Kind(Quote q) =>
+        Wayfinder.AetheryteTravel.HouseKind(q.Id, q.SubIndex, q.Territory);
+    private Dictionary<uint, string> areas = [], regions = [];
+    private string region = "";
+    private string[] regionNames = [];
     private ulong listOwner;
     private uint listWorld, listZone;
     private bool refreshQuotes;
@@ -76,8 +80,8 @@ internal sealed partial class QuickWorldVisit
         requested = Environment.TickCount64;
         stable = 0;
         next = requested + 100;
-        deadline = requested + (type == Trip.Inn ? 900_000 : 90_000);
-        Stage(type == Trip.Crystal ? "正在复核水晶报价和组队状态。" : "正在核对旅馆与路线。");
+        deadline = requested + (type is Trip.Inn or Trip.Company ? 900_000 : 90_000);
+        Stage(type == Trip.Company ? "正在核对军团目的地与路线。" : type == Trip.Crystal ? "正在复核水晶报价和组队状态。" : "正在核对旅馆与路线。");
     }
 
     private bool CurrentList => client.IsLoggedIn && listOwner != 0 && player.ContentId == listOwner &&
@@ -91,23 +95,29 @@ internal sealed partial class QuickWorldVisit
         refreshQuotes = false;
         refreshAt = now + 8000;
         listOwner = 0;
-        available = [];
+        available = homes = [];
         if (!client.IsLoggedIn || player.ContentId == 0 || flags[ConditionFlag.InCombat] ||
             objects.LocalPlayer is not { IsDead: false, IsCasting: false }) return;
-        available = crystals.Read();
+        var all = crystals.ReadList(true);
+        homes = all.Where(q => Kind(q) != Wayfinder.Residence.None).ToArray();
+        available = all.Where(q => Kind(q) == Wayfinder.Residence.None).ToArray();
         var sheet = data.GetExcelSheet<TerritoryType>();
         areas = available.Select(q => (uint)q.Territory).Distinct().ToDictionary(id => id,
             id => sheet.GetRowOrDefault(id)?.PlaceName.ValueNullable?.Name.ToString() ?? "");
+        regions = areas.Keys.ToDictionary(id => id, id => TravelCatalog.Region(sheet.GetRowOrDefault(id)));
+        regionNames = regions.Values.Distinct().OrderBy(x => x, Comparer<string>.Create(PinyinOrder.Compare)).ToArray();
+        if (!regionNames.Contains(region)) region = "";
         listZone = client.TerritoryType;
         listWorld = player.CurrentWorld.RowId;
         listOwner = player.ContentId;
-        if (available.Length == 0) refreshAt = now + 3000;
+        if (available.Length == 0 && homes.Length == 0) refreshAt = now + 3000;
     }
 
     private InnRoom[] Inns => rooms ??= TravelCatalog.Rooms(data.GetExcelSheet<Warp>(), data.GetExcelSheet<Aetheryte>());
 
     private void ContinueTravel(long now)
     {
+        if (journey == Trip.Company) { ContinueCompany(now); return; }
         if (transfer is { } direct)
         {
             if (flags[ConditionFlag.Casting] || flags[ConditionFlag.Occupied] || crystals.ConfirmPending) return;
@@ -157,11 +167,14 @@ internal sealed partial class QuickWorldVisit
             if (crystals.InParty) { End("组队中不会发起可能向队友发送邀请的大水晶传送。"); return; }
             if (chosenCrystal == null)
             {
-                var rows = crystals.Read();
-                var id = TravelCatalog.Exact(rows.Select(q => (q.Id, q.Name)), argument);
-                chosenCrystal = rows.FirstOrDefault(q => q.Id == id);
+                var rows = crystals.ReadList(true);
+                var matches = rows.Where(q => string.Equals(q.Name, argument, StringComparison.OrdinalIgnoreCase) ||
+                    Kind(q) == Wayfinder.Residence.None && CrystalKey(q.Id) == argument).Take(2).ToArray();
+                if (matches.Length == 1) chosenCrystal = matches[0];
             }
             if (chosenCrystal is not { } quote) { End("没有唯一匹配的已解锁水晶，请输入完整名称或编号。"); return; }
+            if (Kind(quote) != Wayfinder.Residence.None && player.HomeWorld.RowId != source)
+            { End("请先回原服，再使用住宅直达。"); return; }
             if (prefs.Current.FlagFare == FlagRoute.FreeOnly && quote.Cost > 0)
             { End("当前设置为不许付款，未发起付费传送。"); return; }
             if (!crystals.TryTeleport(quote, quote.Cost, out var reason))
@@ -192,6 +205,11 @@ internal sealed partial class QuickWorldVisit
         if (client.TerritoryType == destinationRoom.Id) { End($"已在{destinationRoom.Name}。"); return; }
         var desk = InnDesk.For(destinationRoom.Id);
         if (desk.Zone == 0) { End("没有核实这家旅馆的前台。"); return; }
+        LaunchToPoint(desk.Zone, desk.Position, destinationRoom.Name + "前台", 2.75f);
+    }
+
+    private void LaunchToPoint(uint zone, Vector3 point, string label, float tolerance)
+    {
         var mtr = navigation.VisitProvider;
         if (mtr == null || !deskGate.Matches(mtr) || !mineGate.Matches(mtr) || !stopGate.Matches(mtr) ||
             mineGate.Handler is not Func<bool> || stopGate.Handler is not Func<Task> ||
@@ -200,7 +218,7 @@ internal sealed partial class QuickWorldVisit
         var fare = prefs.Current.FlagFare;
         var requestedMount = prefs.Current.FlagMount;
         var mount = FlagRoute.ResolveMount(requestedMount, requestedMount > 0 && MountUnlocked((uint)requestedMount));
-        var local = client.TerritoryType == desk.Zone;
+        var local = client.TerritoryType == zone;
         var options = FlagRoute.Options(local ? FlagRoute.FreeOnly : fare, mount, local);
         // The Limsa lift is a free zone transition. Let MTR use it even
         // under a zero-gil budget. Stop outside the room, before talking.
@@ -209,9 +227,9 @@ internal sealed partial class QuickWorldVisit
         options["LandAndDismount"] = true;
         mayTeleport = FlagRoute.ConfigureTeleport(options, crystals.InParty);
         provider = mtr;
-        route = toDesk.InvokeFunc(desk.Zone, desk.Position, 2.75f, true, options);
+        route = toDesk.InvokeFunc(zone, point, tolerance, true, options);
         Observe(route);
-        Stage($"正在前往{destinationRoom.Name}前台，{FlagRoute.FareName(local ? FlagRoute.FreeOnly : fare)}。");
+        Stage($"正在前往{label}，{FlagRoute.FareName(local ? FlagRoute.FreeOnly : fare)}。");
     }
 
     private static unsafe bool MountUnlocked(uint id)

@@ -104,7 +104,8 @@ internal static class InstallerActions
         var status = api.GetType("Dalamud.Plugin.Internal.Types.PluginUpdateStatus", true)!;
         var progress = api.GetType(Manager + "+PluginUpdateProgress", true)!;
         const string installer = "Dalamud.Interface.Internal.Windows.PluginInstaller.";
-        var capabilities = api.GetType(installer + "Backend.PluginCapabilities")
+        var capabilities = api.GetType(installer + "Backend.Models.PluginCapabilities")
+            ?? api.GetType(installer + "Backend.PluginCapabilities")
             ?? api.GetType(installer + "PluginInstallerWindow", true)!;
         static MethodInfo Require(Type type, string name, Type result, params Type[] parameters)
         {

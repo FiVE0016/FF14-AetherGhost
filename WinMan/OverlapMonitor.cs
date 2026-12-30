@@ -103,7 +103,7 @@ internal sealed class OverlapMonitor : IDisposable
     internal static bool Compatible(FeatureBackup backup, OverlapAccess.Provider provider) =>
         backup.Installation == provider.Id && (backup.Version == provider.Version ||
             backup is { Key: "Navex.EnableDTR" or "Navex.ShowWaypoints", Profile: null, OriginalParts: null,
-                Version: "1.0.4.0" or "1.0.6.0" } && provider.Version is "1.0.6.0" or "1.0.7.0");
+                Version: "1.0.4.0" or "1.0.6.0" or "1.0.7.0" } && provider.Version is "1.0.6.0" or "1.0.7.0" or "1.0.8.0");
 
     private Report Evaluate(Disk data, bool visible)
     {

@@ -131,7 +131,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
         requested = Environment.TickCount64;
         deadline = requested + 480_000;
         stable = next = 0;
-        Stage($"准备前往{destination.Name}，使用{HubLabel(hub.Id)}大水晶。");
+        Stage($"准备前往{destination.Label}，使用{HubLabel(hub.Id)}大水晶。");
     }
 
     private void Stage(string text)
@@ -174,7 +174,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
         {
             log.Warning("[快速跨服] {Reason}", DiagnosticPrivacy.Error(ex));
             if (Active) End("无法核实旅行状态，已停止，未重复提交。");
-            else { refreshQuotes = false; available = []; refreshAt = Environment.TickCount64 + 10000; }
+            else { refreshQuotes = false; listOwner = 0; available = homes = []; refreshAt = Environment.TickCount64 + 10000; }
         }
     }
 
@@ -185,7 +185,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
         if (flags[ConditionFlag.LoggingOut] || (!loading && !client.IsLoggedIn) ||
             player.ContentId != 0 && player.ContentId != character)
         { End("角色状态变化，已停止。"); return; }
-        if (loading && journey == Trip.Crystal && transfer != null) sawLoading = true;
+        if (loading && transfer != null) sawLoading = true;
         var manual = Manual(loading, started && !submitted && !menu.Submitted);
         var actions = prefs.ManualActions;
         if (manual == null && actions != null && actions.VisitInputs != visitInputs && !submitted && !menu.Submitted)
@@ -227,7 +227,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
         next = now + 150;
         if (loading || player.ContentId == 0)
         {
-            if (deskVisit == null && route == null && transfer == null && !submitted && !menu.Submitted && !menu.DailyPending)
+            if (deskVisit == null && doorInstance == 0 && route == null && transfer == null && !submitted && !menu.Submitted && !menu.DailyPending)
             { End("正在换区，请稍后再试。"); return; }
             stable = 0;
             return;
@@ -392,7 +392,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
         mineGate.Handler is Func<bool> && stopGate.Handler is Func<Task> &&
         pathGate.Handler?.Method.GetParameters() is { Length: 4 } args &&
         args[3].ParameterType.FullName == "MappingTheRealm.Ipc.MovementOptions" &&
-        (client.TerritoryType != hub.Territory && !crystals.InParty || FlagRoute.Compatible(p, args[3].ParameterType));
+        FlagRoute.Compatible(p, args[3].ParameterType);
 
     private void Launch()
     {
@@ -408,7 +408,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
         // an unrequested paid teleport, even when the provider allows one.
         var trip = client.TerritoryType == hub.Territory
             ? FlagRoute.Options(FlagRoute.FreeOnly, FlagRoute.Inherit, true)
-            : new Dictionary<string, object> { ["QueueIfBusy"] = false, ["ReplaceOwnRoute"] = false };
+            : FlagRoute.Options(prefs.Current.FlagFare, FlagRoute.Inherit, false);
         trip["LandAndDismount"] = true;
         mayTeleport = FlagRoute.ConfigureTeleport(trip, crystals.InParty);
         route = path.InvokeFunc(hub.Territory, hub.Id, 0f, trip);
@@ -447,6 +447,10 @@ internal sealed partial class QuickWorldVisit : IDisposable
         target = default;
         journey = Trip.None;
         destinationRoom = default;
+        company = default;
+        doorInstance = 0;
+        companyRest = doorAt = 0;
+        barracks = doorConfirmed = false;
         deskVisit = null;
         chosenCrystal = null;
         sawLoading = false;

@@ -49,6 +49,13 @@ internal static class TravelCatalog
         return rooms.Where(r => costs.ContainsKey(r.Crystal)).OrderBy(r => costs[r.Crystal]).ThenBy(r => r.Id).FirstOrDefault();
     }
 
+    internal static string Region(TerritoryType? area)
+    {
+        var name = area?.PlaceNameRegion.ValueNullable?.Name.ToString().Trim();
+        if (string.IsNullOrEmpty(name)) name = area?.PlaceNameZone.ValueNullable?.Name.ToString().Trim();
+        return string.IsNullOrEmpty(name) ? "其他地区" : name;
+    }
+
     internal static bool Matches(uint id, string name, string zone, string query) =>
         query.Length == 0 || name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
         zone.Contains(query, StringComparison.OrdinalIgnoreCase) ||
@@ -146,4 +153,26 @@ internal sealed record InnScript(string Entry, string Topic, string[] Lines, str
     // an entry menu followed by dialogue and do not declare a yes/no row.
     internal bool Confirms(string prompt, bool selected, bool warpEvent) =>
         selected && warpEvent && Confirmation.Length != 0 && Compact(prompt) == Confirmation;
+}
+
+// Company officers are Level rows. The entrance coordinates are the EventObj
+// transforms in s1t1/w1t1 planlive and f1t1 planmap, linked to CustomTalk 721221.
+internal readonly record struct CompanyStop(uint Company, string City, string Name, uint Zone, uint Hub,
+    uint Barracks, uint Door, Vector3 Entrance, uint Officer, Vector3 Desk)
+{
+    internal static readonly CompanyStop[] All =
+    [
+        new(1, "利姆萨·罗敏萨", "黑涡团", 128, 8, 536, 2007527, new(98.022f, 41.28531f, 62.82104f),
+            1002388, new(95.7012f, 40.2503f, 74.5613f)),
+        new(2, "格里达尼亚", "双蛇党", 132, 2, 534, 2006962, new(-80.21671f, .5000038f, -6.99201f),
+            1002394, new(-69.5235f, -.500957f, -9.97581f)),
+        new(3, "乌尔达哈", "恒辉队", 130, 9, 535, 2007529, new(-153.2855f, 5.238784f, -98.02731f),
+            1002391, new(-144.382f, 4.09996f, -107.22f)),
+    ];
+
+    internal bool CanEnter(uint company, uint zone, uint door) =>
+        Company != 0 && company == Company && zone == Zone && door == Door;
+
+    internal static bool Confirm(string text, bool requested, bool otherOwner) =>
+        requested && !otherOwner && InnScript.Compact(text) == "要进入军营吗？";
 }

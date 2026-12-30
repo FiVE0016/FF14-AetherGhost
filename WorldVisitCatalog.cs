@@ -2,7 +2,20 @@ using Lumina.Excel.Sheets;
 
 namespace LocalToolkit;
 
-internal readonly record struct VisitWorld(uint Id, string Name);
+internal readonly record struct VisitWorld(uint Id, string Name)
+{
+    // Since matching was merged, the CN World sheet assigns every live world
+    // to DC 101. Preserve the familiar regions for browsing only.
+    internal string District => Id switch
+    {
+        1042 or 1044 or 1081 or 1060 or 1167 or 1173 or 1174 or 1175 => "陆行鸟",
+        1170 or 1171 or 1172 or 1076 or 1113 or 1121 or 1166 or 1176 => "莫古力",
+        1043 or 1169 or 1106 or 1045 or 1177 or 1178 or 1179 => "猫小胖",
+        1192 or 1183 or 1180 or 1186 or 1201 => "豆豆柴",
+        _ => "待核实",
+    };
+    internal string Label => Id == 0 ? "未知" : District + " · " + Name;
+}
 
 internal static class WorldVisitCatalog
 {

@@ -10,7 +10,8 @@ namespace LocalToolkit.WinMan;
 internal sealed class DailyFeatureAccess(IDalamudPluginInterface pi)
 {
     private const string Plugin = "DailyRoutines";
-    private static readonly Version Supported = new(2, 3, 3, 1);
+    private static bool Supported(Version? version) =>
+        version is { Major: 2, Minor: 3, Build: 3, Revision: 1 } or { Major: 2, Minor: 3, Build: 4, Revision: 2 };
     private static readonly ConditionalWeakTable<Assembly, Contract> Contracts = new();
     internal static void ClearCache() => Contracts.Clear();
     private WeakReference<Assembly>? daily;
@@ -23,11 +24,11 @@ internal sealed class DailyFeatureAccess(IDalamudPluginInterface pi)
     {
         bool Active(Assembly assembly) =>
             pi.GetPlugin(assembly) is { InternalName: Plugin, IsLoaded: true, IsDev: false } owner &&
-            owner.Version == Supported;
+            Supported(owner.Version) && owner.Version == assembly.GetName().Version;
         if (daily == null || !daily.TryGetTarget(out var assembly) || !Active(assembly))
         {
             assembly = AppDomain.CurrentDomain.GetAssemblies().SingleOrDefault(a =>
-                !a.IsDynamic && a.GetName() is { Name: Plugin } n && n.Version == Supported && Active(a));
+                !a.IsDynamic && a.GetName() is { Name: Plugin } n && Supported(n.Version) && Active(a));
             if (assembly == null) return null;
             daily = new(assembly);
         }
@@ -38,7 +39,8 @@ internal sealed class DailyFeatureAccess(IDalamudPluginInterface pi)
     {
         private static readonly BindingFlags Static = BindingFlags.Static | BindingFlags.Public;
         private static readonly BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-        private readonly Type config = assembly.GetType("DailyRoutines.Internal.PluginConfig", true)!;
+        private readonly Type config = assembly.GetType("DailyRoutines.Internal.IPluginConfig")
+            ?? assembly.GetType("DailyRoutines.Internal.PluginConfig", true)!;
         private readonly Type manager = assembly.GetType("DailyRoutines.Manager.ModuleManager", true)!;
         private readonly Type names = assembly.GetType("DailyRoutines.Module.ModuleIDs", true)!;
 

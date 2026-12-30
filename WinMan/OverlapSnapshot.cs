@@ -98,13 +98,19 @@ internal static class OverlapSnapshot
             }
         }
 
-        Source("DailyRoutines", "2.3.3.1", (root, add) =>
+        static void Daily(JsonElement root, Action<string, bool?> add, bool legacy)
         {
             add("SkipLogo", Flag(root, "SkipLogo"));
             add("PreventAFK", Flag(root, "PreventAFK"));
             var modules = Field(root, "ModuleEnabled");
-            foreach (var (name, id) in DailyModules) add(name, Flag(modules, id));
-        });
+            foreach (var (name, id) in DailyModules)
+            {
+                if (!legacy && name is "HealerHelper" or "AutoRedirectActionTarget") continue;
+                add(name, Flag(modules, id));
+            }
+        }
+        Source("DailyRoutines", "2.3.3.1", (root, add) => Daily(root, add, true));
+        Source("DailyRoutines", "2.3.4.2", (root, add) => Daily(root, add, false));
         // Both inspected builds use Nodes -> config key -> Values and the
         // same eight boolean fields. Other builds remain unknown.
         static void Reborn(JsonElement root, Action<string, bool?> add)
@@ -148,6 +154,7 @@ internal static class OverlapSnapshot
         Source("Navex", "1.0.4.0", Navigation);
         Source("Navex", "1.0.6.0", Navigation);
         Source("Navex", "1.0.7.0", Navigation);
+        Source("Navex", "1.0.8.0", Navigation);
         Source("vnavmesh", "0.9.5.0", Navigation);
         static void Travel(JsonElement root, Action<string, bool?> add) => add("UseSprint", Flag(root, "UseSprint"));
         Source("MappingTheRealm", "2.0.0.0", Travel);
