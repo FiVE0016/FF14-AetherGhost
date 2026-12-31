@@ -440,6 +440,9 @@ internal sealed unsafe class ManualTargetInput : IDisposable
             if (type?.FullName is not { } name) continue;
             switch (type.Assembly.GetName().Name)
             {
+                case "Wayfinder" when name == "Wayfinder.Plugin" && method!.Name is "BindFieldTarget" or "ResetCombat":
+                case "RotationSolver" when name == "RotationSolver.Commands.RSCommands" &&
+                    method!.Name is "DoAction" or "SetTargetWithDelay" or "UpdateTargetFromNextAction" or "SwitchTargetForAction":
                 case "WrathCombo" when name.StartsWith("WrathCombo.AutoRotation.AutoRotationController", StringComparison.Ordinal):
                 case "AutoDuty" when name.StartsWith("AutoDuty.Managers.ActionsManager+", StringComparison.Ordinal):
                 case "AutoDuty" when name == "AutoDuty.AutoDuty" && method!.Name is "StageAction" or "StageWaitingForCombat":

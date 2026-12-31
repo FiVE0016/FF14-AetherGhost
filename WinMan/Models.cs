@@ -107,6 +107,7 @@ public sealed class ManagedMember
     }
     [JsonIgnore, System.Text.Json.Serialization.JsonIgnore] public bool Attached { get; set; }
     [JsonIgnore] internal volatile bool HasRendered;
+    [JsonIgnore] internal int OwnerChangedFrame;
     private int missedRenderFrames;
     private int lastMissingFrame;
     private double missingSince;
@@ -114,10 +115,22 @@ public sealed class ManagedMember
     /// <summary>已经记过「找不到窗口」的日志，避免每帧刷屏。</summary>
     [JsonIgnore, System.Text.Json.Serialization.JsonIgnore] public bool MissingLogged { get; set; }
 
+    // Reuse the startup state until the replacement plugin really draws its
+    // first new frame. A stale ImGui window survives its owner for some time.
+    internal bool OwnerInterrupted(int frame)
+    {
+        if (!HasRendered || !RestoreOnStartup || LiveOwner.Length == 0) return false;
+        OwnerChangedFrame = frame;
+        missedRenderFrames = 0;
+        HasRendered = false;
+        return true;
+    }
+
     internal bool ObserveRender(bool wasRecentlyRendered, int frame, double now)
     {
         if (wasRecentlyRendered)
         {
+            OwnerChangedFrame = 0;
             HasRendered = true;
             FavoritePending = false;
             missedRenderFrames = 0;

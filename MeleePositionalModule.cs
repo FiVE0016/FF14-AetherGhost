@@ -16,6 +16,7 @@ internal sealed class MeleePositionalModule(
     IPluginLog log, TargetPriorityModule priority, SheathedAutomationModule automation,
     CombatApproach? approach, WrathTankTargetAdapter? wrath)
 {
+    private readonly RotationSolverLink solver = new(pi);
     private readonly ICallGateSubscriber<uint[]?> hint = pi.GetIpcSubscriber<uint[]?>("WrathCombo.GetUpcomingPositionalHint");
     private readonly ICallGateSubscriber<bool> rotation = pi.GetIpcSubscriber<bool>("WrathCombo.GetAutoRotationState");
     private readonly ICallGateSubscriber<List<string>> modules = pi.GetIpcSubscriber<List<string>>("BossMod.Rotation.GetActiveModules");
@@ -223,9 +224,21 @@ internal sealed class MeleePositionalModule(
         }
         foreach (var buff in enemy.StatusList)
             if (buff.StatusId == 3808) return "目标当前无需身位。";
-        if (!rotation.HasFunction || !rotation.InvokeFunc()) return "等待 WrathCombo 自动循环。";
-        var wire = hint.HasFunction ? hint.InvokeFunc() : null;
-        var predicted = MeleeHint.TryRead(wire, id, out var h);
+        var wc = rotation.HasFunction && rotation.InvokeFunc();
+        var rsr = solver.Active;
+        if (!wc && !rsr) return "等待 WrathCombo 或 Rotation Solver Reborn 自动循环。";
+        if (wc && rsr) return "两套循环均已开启，等待保留一套后再判断身位。";
+        MeleeHint h;
+        bool predicted;
+        if (rsr)
+        {
+            var skill = solver.NextGcd(id, out var direction);
+            var delta = player.Position - enemy.Position;
+            predicted = MeleeHint.TrySolver(direction, skill, enemy.Rotation, delta.X, delta.Z, out h);
+            if (!predicted || CombatRangePolicy.Side(skill) != h.Side)
+                return "等待 RSR 对同一敌人的有效身位技能。";
+        }
+        else predicted = MeleeHint.TryRead(hint.HasFunction ? hint.InvokeFunc() : null, id, out h);
         var coordinated = binding.Reborn && config.MaintainCombatRange;
         // Sample before submitting our own goal, which would otherwise look
         // like a conflicting movement. Never change the ordinary goal decision.
@@ -246,7 +259,8 @@ internal sealed class MeleePositionalModule(
         {
             var hit = priority.RecentCombatAttack(now);
             if (hit.Target != id) return "等待本人对该敌人的有效攻击。";
-            var next = CombatNextStrike.Resolve(data, wrath, player, client.TerritoryType, id, now, hit.Action);
+            var next = rsr ? CombatNextStrike.Read(data, h.Action, player.Level) :
+                CombatNextStrike.Resolve(data, wrath, player, client.TerritoryType, id, now, hit.Action);
             if (!next.Known) return "等待同一敌人的下一招。";
             // The positional IPC may still describe an earlier target's combo.
             // A fresh action ID is stronger evidence than the reported angle.

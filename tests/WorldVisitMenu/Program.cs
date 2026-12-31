@@ -97,9 +97,10 @@ foreach (var pair in new[] { (Id: 1192u, Name: "水晶塔"), (Id: 1180u, Name: "
 }
 var catalog = WorldVisitCatalog.Build(worlds);
 foreach (var (group, count, example) in new[] { ("陆行鸟", 8, "拉诺西亚"), ("莫古力", 8, "白银乡"),
-    ("猫小胖", 7, "海猫茶屋"), ("豆豆柴", 5, "水晶塔") })
+    ("猫小胖", 7, "海猫茶屋"), ("豆豆柴", 6, "水晶塔") })
     Check(catalog.Count(w => w.District == group) == count && catalog.Single(w => w.Name == example).District == group,
         "合并数据中心后仍按原大区筛选 " + group);
+Check(catalog.Single(w => w.Id == 1200 && w.Name == "亚马乌罗提").District == "豆豆柴", "合并前原区 104 的亚马乌罗提");
 Check(new VisitWorld(0, "未知").District == "待核实", "未知服务器不冒充陆行鸟");
 foreach (var (id, region) in new[] { (2u, "黑衣森林"), (8u, "拉诺西亚"), (9u, "萨纳兰"), (216u, "尤卡图拉尔") })
     Check(TravelCatalog.Region(game.Excel.GetSheet<Aetheryte>().GetRow(id).Territory.Value) == region, "地区 " + region);

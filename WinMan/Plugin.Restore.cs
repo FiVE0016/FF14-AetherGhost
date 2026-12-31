@@ -54,6 +54,8 @@ internal sealed partial class WindowManagerModule
         UpdateLauncher(loggingOut);
         UpdatePluginCenter(loggingOut);
         overviewStatus?.Tick();
+        if (!loggingOut && manager is { Ready: true, Hidden: false, StartupHoldActive: false })
+            RestoreInterruptedOwners();
         if (!loggingOut) UpdateWindowRestore(DateTime.UtcNow);
     }
 

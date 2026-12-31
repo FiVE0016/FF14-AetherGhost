@@ -9,9 +9,9 @@ internal sealed partial class WindowManagerModule
 {
     private static readonly string DisplayVersion = typeof(WindowManagerModule).Assembly.GetName().Version?.ToString() ?? "";
     private readonly ToolboxPreferences? preferences;
-    internal static readonly string[] WindowTabs = ["窗口与组合", "行为设置", "选项卡顺序", "界面层级"];
+    internal static readonly string[] WindowTabs = ["窗口与组合", "行为设置", "选项卡顺序", "界面层级", "窗口检查"];
     // Keep persisted/tab routing IDs stable while displaying the new tab in pinyin order.
-    private static readonly int[] WindowTabOrder = [0, 3, 1, 2];
+    private static readonly int[] WindowTabOrder = [0, 4, 3, 1, 2];
     private ToolPage page = ToolPage.Overview;
     private int windowTab;
     private string search = "";
@@ -368,6 +368,7 @@ internal sealed partial class WindowManagerModule
             }
             ImGui.Separator();
             if (windowTab == 3) { DrawDirectoryPage(drawCombat); return; }
+            if (windowTab == 4) { DrawWindowInspector(ready); return; }
             if (DrawRelated(windowTab == 1 ? "窗口行为" : "窗口管理")) return;
             if (!ready) { ImGui.TextWrapped("等待窗口管理就绪，其他页面仍可使用。"); return; }
             if ((ImGui.GetIO().ConfigFlags & ImGuiConfigFlags.DockingEnable) == 0)

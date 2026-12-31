@@ -465,6 +465,7 @@ internal sealed unsafe partial class DockManager
             if (IsUnloading()) return;
             var start = Stopwatch.GetTimestamp();
             ApplyMemberVisibility(context);
+            if (!hidden) DrawWindowMarker();
             resizeTrace.Capture("end", resizeGuard.SuppressedRequests);
             frameStats.AddWork(Stopwatch.GetTimestamp() - start);
         }
@@ -528,7 +529,10 @@ internal sealed unsafe partial class DockManager
             {
                 var window = ResolveWindow(member);
                 var fromFavorites = member.FavoritePending;
-                if (!member.ObserveRender(WasRecentlyRendered(window, frame), frame, now)) continue;
+                var rendered = WasRecentlyRendered(window, frame) && window.LastFrameActive >= member.OwnerChangedFrame;
+                if (!rendered && member.HasRendered && member.RestoreOnStartup && OwnerMissing(member))
+                    InterruptOwner(member, frame);
+                if (!member.ObserveRender(rendered, frame, now)) continue;
                 memberDataChanged = true;
                 if (member.RestoreOnStartup && !fromFavorites) group.SelectedMemberId = member.WindowId;
             }
@@ -1524,20 +1528,27 @@ internal sealed unsafe partial class DockManager
 
     private static string Name(ImGuiWindowPtr window) => Marshal.PtrToStringUTF8((nint)window.Name) ?? string.Empty;
 
-    private static bool CanManage(ImGuiWindowPtr window)
+    private static bool CanManage(ImGuiWindowPtr window) => Exclusion(window).Length == 0;
+
+    // Keep admission and the inspector's explanation on the same policy.
+    private static string Exclusion(ImGuiWindowPtr window)
     {
-        if (window.Handle == null || window.Name == null || window.NameBufLen is <= 0 or > 8192 || !(window.Active || window.WasActive)) return false;
-        if (window.IsFallbackWindow) return false;
+        if (window.Handle == null || window.Name == null || window.NameBufLen is <= 0 or > 8192 || !(window.Active || window.WasActive)) return "窗口已关闭";
+        if (window.IsFallbackWindow) return "系统绘制层";
         // BeginDocked marks normal docked tabs as ChildWindow. Only actual nested children lack their own DockNode.
-        if ((window.Flags & ImGuiWindowFlags.ChildWindow) != 0 && window.DockNode.Handle == null) return false;
-        const ImGuiWindowFlags excluded = ImGuiWindowFlags.Tooltip | ImGuiWindowFlags.Popup | ImGuiWindowFlags.Modal
-            | ImGuiWindowFlags.ChildMenu | ImGuiWindowFlags.DockNodeHost | ImGuiWindowFlags.NoDocking | ImGuiWindowFlags.NoMouseInputs;
-        if ((window.Flags & excluded) != 0 || window.WindowClass.ClassId != 0) return false;
+        var flags = window.Flags;
+        if ((flags & ImGuiWindowFlags.ChildWindow) != 0 && window.DockNode.Handle == null) return "依附父窗口的子区域";
+        if ((flags & ImGuiWindowFlags.Tooltip) != 0) return "临时提示";
+        if ((flags & (ImGuiWindowFlags.Popup | ImGuiWindowFlags.Modal | ImGuiWindowFlags.ChildMenu)) != 0) return "弹窗或菜单";
+        if ((flags & ImGuiWindowFlags.DockNodeHost) != 0) return "停靠容器";
+        if (Name(window).Contains("###LocalToolkit.WinMan.Host.", StringComparison.Ordinal)) return "组合外框";
+        if ((flags & ImGuiWindowFlags.NoMouseInputs) != 0)
+            return (flags & ImGuiWindowFlags.NoMove) != 0 ? "移动已锁定，鼠标穿透" : "鼠标穿透";
+        if ((flags & ImGuiWindowFlags.NoDocking) != 0) return "插件禁止停靠";
+        if (window.WindowClass.ClassId != 0) return "插件专用窗口";
         // A split tree cannot be restored from a single leaf snapshot. Leave such layouts with their owner.
-        if (window.DockNode.Handle != null && window.DockNode.ParentNode.Handle != null) return false;
-        if (window.DockNode.Handle == null && (window.Flags & ImGuiWindowFlags.NoMove) != 0) return false;
-        // Only the outer containers must stay independent; the management UI is an ordinary eligible tab.
-        return !Name(window).Contains("###LocalToolkit.WinMan.Host.", StringComparison.Ordinal);
+        if (window.DockNode.Handle != null && window.DockNode.ParentNode.Handle != null) return "分割布局中的选项卡";
+        return window.DockNode.Handle == null && (flags & ImGuiWindowFlags.NoMove) != 0 ? "移动已锁定" : "";
     }
 
     private void ImportNow(uint id, ManagedGroup? target)

@@ -22,6 +22,19 @@ internal readonly record struct MeleeHint(MeleeSide Side, uint Action, int Lead,
         return true;
     }
 
+    internal static bool TrySolver(byte direction, uint action, float facing, float dx, float dz, out MeleeHint hint)
+    {
+        hint = default;
+        if (direction is not (1 or 2) || action <= 8 || !float.IsFinite(facing) ||
+            !float.IsFinite(dx) || !float.IsFinite(dz)) return false;
+        var length = MathF.Sqrt(dx * dx + dz * dz);
+        if (length < .01f || !float.IsFinite(length)) return false;
+        var dot = (MathF.Sin(facing) * dx + MathF.Cos(facing) * dz) / length;
+        var angle = dot > .70710678f ? 0u : dot < -.70710678f ? 2u : 1u;
+        hint = new((MeleeSide)direction, action, 1, angle, direction == 1 ? angle == 2 : angle == 1);
+        return true;
+    }
+
     internal static float Cushion(int value) => value switch { 0 => 0, 2 => 1.5f, 3 => 3, _ => 0.5f };
 
     internal static bool CompatibleMovement(List<string>? modules, bool autoDutyPassive)

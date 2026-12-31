@@ -47,6 +47,7 @@ internal static class AutomaticSource
         ("MappingTheRealm.Navigation.Movement.MotionDriver", "UseAction") => true,
         ("Wayfinder.RideController", "Change" or "Mount" or "Dismount") => true,
         ("Wayfinder.AetheryteTravel", "TryTeleport") => true,
+        ("Wayfinder.Plugin", "TryFieldSkill" or "SetFieldAttack") => true,
         ("BossMod.ActionManagerEx", "ExecuteAction" or "Update" or "FinishActionGather") => true,
         ("LocalToolkit.AutoPotionModule" or "LocalToolkit.CliffGuardModule" or "LocalToolkit.LethalTankGuard"
             or "LocalToolkit.PartySupport" or "LocalToolkit.PlayerUtilityModule" or "LocalToolkit.PveAutoAttack"
@@ -61,6 +62,7 @@ internal static class AutomaticSource
 
     internal static string? Match(string type, string method) => (type, method) switch
     {
+        ("RotationSolver.Commands.RSCommands", "DoAction") => "RotationSolver",
         ("WrathCombo.AutoRotation.AutoRotationController", "Run" or "HandleTankbuster" or "HandleRaidwide" or "PreEmptiveHot" or "PreEmptiveShield" or "RezParty" or "CleanseParty" or "UpdateKardiaTarget") => Wrath,
         ("WrathCombo.AutoRotation.AutoRotationController+AutoRotationHelper", "ExecuteST" or "ExecuteAoE") => Wrath,
         ("Questionable.Controller.Steps.Interactions.ActionStep+UseOnObjectExecutor", "Start" or "Update") => Quest,

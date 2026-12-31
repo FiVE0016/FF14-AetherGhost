@@ -121,7 +121,7 @@ internal static partial class MaintenancePanel
 
         sections.Add("近战自动身位", () =>
         {
-            PluginNotice.Draw(pi, PluginNeed.Wrath, "近战自动身位", PluginNeed.Boss);
+            PluginNotice.Draw(pi, PluginNeed.Positionals, "近战自动身位", PluginNeed.Boss);
             MeleePositionalPanel.Draw(positional);
         });
 

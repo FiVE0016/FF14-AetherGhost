@@ -8,7 +8,7 @@ namespace LocalToolkit;
 
 internal sealed unsafe partial class SheathedAutomationModule : IDisposable
 {
-    private enum State { Disabled, Countdown, WaitingForPlayer, WaitingForAutoDuty, AutoDuty, DutyNavigation, Quest, Navigation, Drawn, ManualTarget, PartyAttack, Paused }
+    private enum State { Disabled, Countdown, WaitingForPlayer, WaitingForAutoDuty, AutoDuty, DutyNavigation, Quest, FieldCombat, Navigation, Drawn, ManualTarget, PartyAttack, Paused }
 
     private readonly DailyStartup daily;
     private readonly ToolboxPreferences preferences;
@@ -20,7 +20,7 @@ internal sealed unsafe partial class SheathedAutomationModule : IDisposable
     private readonly Func<bool>? hasManualAttackTarget;
     private readonly SheathedAutomationAdapters adapters;
     private readonly ICallGateProvider<bool> pause;
-    private readonly ICallGateSubscriber<bool> questRunning;
+    private readonly ICallGateSubscriber<bool> questRunning, fieldCombat;
     private readonly ICallGateSubscriber<bool> lifestreamBusy;
     private readonly ICallGateSubscriber<bool> bossAi;
     private readonly ICallGateSubscriber<bool> rebornNavigating;
@@ -51,6 +51,7 @@ internal sealed unsafe partial class SheathedAutomationModule : IDisposable
             Manual = preferences.ManualActions,
         };
         questRunning = pi.GetIpcSubscriber<bool>("Questionable.IsRunning");
+        fieldCombat = pi.GetIpcSubscriber<bool>("Wayfinder.FieldCombat.Armed");
         lifestreamBusy = pi.GetIpcSubscriber<bool>("Lifestream.IsBusy");
         bossAi = pi.GetIpcSubscriber<bool>("BossMod.AI.IsEnabled");
         rebornNavigating = pi.GetIpcSubscriber<bool>("BossMod.AI.IsNavigating");
@@ -130,6 +131,7 @@ internal sealed unsafe partial class SheathedAutomationModule : IDisposable
         if (dutyRunning) return State.AutoDuty;
         if (dutyNavigation) return State.DutyNavigation;
         if (Running(questRunning)) return State.Quest;
+        if (Running(fieldCombat)) return State.FieldCombat;
         if (navigation?.Poll().Active == true) return State.Navigation;
         if (((Character*)player.Address)->IsWeaponDrawn) return State.Drawn;
         return hasManualAttackTarget?.Invoke() == true ? State.ManualTarget : PartyActive() ? State.PartyAttack : State.Paused;
@@ -139,7 +141,7 @@ internal sealed unsafe partial class SheathedAutomationModule : IDisposable
 
     private static bool ShouldLog(State? state) =>
         state is State.WaitingForAutoDuty or State.Paused or State.AutoDuty or State.DutyNavigation or State.Quest or
-            State.Navigation or State.ManualTarget;
+            State.Navigation or State.ManualTarget or State.FieldCombat;
 
     private void Update(IFramework _)
     {
@@ -160,6 +162,7 @@ internal sealed unsafe partial class SheathedAutomationModule : IDisposable
                 State.WaitingForAutoDuty => "正在确认 AutoDuty 的运行状态。",
                 State.AutoDuty => "AutoDuty 正在运行，收刀暂停已跳过。",
                 State.DutyNavigation => "AutoDuty 正在移动或寻路，收刀暂停已跳过。",
+                State.FieldCombat => "WAYFINDER 已确认攻击目标，临时放行战斗循环。",
                 State.Quest => "QST 正在执行任务，收刀暂停已跳过。",
                 State.Navigation => "自动寻路正在算路或移动，收刀暂停已跳过。",
                 State.Drawn => "已拔刀，自动循环可以继续。",

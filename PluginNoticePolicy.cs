@@ -6,7 +6,8 @@ namespace LocalToolkit;
 internal enum PluginNeed
 {
     None = 0, Wrath = 1, Original = 2, Reborn = 4, Realm = 8, Vnav = 16, Daily = 32,
-    Duty = 64, Quest = 128, Dredgen = 256, Navex = 512,
+    Duty = 64, Quest = 128, Dredgen = 256, Navex = 512, Solver = 1024,
+    Positionals = Wrath | Solver,
     Boss = Original | Reborn,
     Rotation = Wrath | Boss,
     Healer = Wrath | Original,
@@ -21,6 +22,7 @@ internal readonly record struct PluginNoticePolicy(PluginNeed Installed, PluginN
         var plugin = name switch
         {
             "WrathCombo" => PluginNeed.Wrath,
+            "RotationSolver" or "RotationSolverReborn" => PluginNeed.Solver,
             "BossMod" => PluginNeed.Original,
             "BossModReborn" => PluginNeed.Reborn,
             "MappingTheRealm" => PluginNeed.Realm,
@@ -45,6 +47,8 @@ internal readonly record struct PluginNoticePolicy(PluginNeed Installed, PluginN
     private static string Name(PluginNeed need) => need switch
     {
         PluginNeed.Wrath => "WrathCombo",
+        PluginNeed.Solver => "Rotation Solver Reborn",
+        PluginNeed.Positionals => "WrathCombo 或 Rotation Solver Reborn",
         PluginNeed.Original => "原版 BossMod",
         PluginNeed.Reborn => "BossMod Reborn",
         PluginNeed.Realm => "MappingTheRealm",

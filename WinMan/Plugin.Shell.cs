@@ -249,6 +249,32 @@ internal sealed partial class WindowManagerModule
         if (!compact) Label(new(left + .55f * em, bottom - em * .97f), "v" + DisplayVersion, Muted, right - left);
     }
 
+    private readonly LocalToolkit.Styling.RecommendedPreset<LocalToolkit.Configuration> recommended = new(
+        new("界面透明度", c => c.UiTransparency, (c, v) => c.UiTransparency = v, 10, "%"),
+        new("自动重试仓库", c => c.AutoRetryRepositories ? 1 : 0, (c, v) => c.AutoRetryRepositories = v != 0, 1),
+        new("补齐插件图标", c => c.AutoFillPluginIcons ? 1 : 0, (c, v) => c.AutoFillPluginIcons = v != 0, 1),
+        new("手动技能优先", c => c.ManualActionPriority ? 1 : 0, (c, v) => c.ManualActionPriority = v != 0, 1),
+        new("手动保留时间", c => c.ManualActionHoldMs, (c, v) => c.ManualActionHoldMs = v, 850, "毫秒"),
+        new("手选目标优先", c => c.ManualTargetPriority ? 1 : 0, (c, v) => c.ManualTargetPriority = v != 0, 1),
+        new("空目标自动攻击", c => c.AttackWithoutTarget ? 1 : 0, (c, v) => c.AttackWithoutTarget = v != 0, 1),
+        new("优先支援队伍", c => c.PartySupportPriority ? 1 : 0, (c, v) => c.PartySupportPriority = v != 0, 1),
+        new("目标死亡解除锁定", c => c.UnlockOnTargetDeath ? 1 : 0, (c, v) => c.UnlockOnTargetDeath = v != 0, 1),
+        new("协调移动和吟唱", c => c.CoordinateMovementAndCast ? 1 : 0, (c, v) => c.CoordinateMovementAndCast = v != 0, 1),
+        new("机制避险优先于吟唱", c => c.EvadeBeforeCast ? 1 : 0, (c, v) => c.EvadeBeforeCast = v != 0, 1),
+        new("自动身位", c => c.MeleePositionals ? 1 : 0, (c, v) => c.MeleePositionals = v != 0, 1),
+        new("群攻站位", c => c.AutoAoePosition ? 1 : 0, (c, v) => c.AutoAoePosition = v != 0, 1),
+        new("智能避险", c => c.SmartEvade ? 1 : 0, (c, v) => c.SmartEvade = v != 0, 1),
+        new("避险优先位移", c => c.EvadePreferDash ? 1 : 0, (c, v) => c.EvadePreferDash = v != 0, 1),
+        new("避险冲刺", c => c.EvadeSprint ? 1 : 0, (c, v) => c.EvadeSprint = v != 0, 1),
+        new("维持战斗距离", c => c.MaintainCombatRange ? 1 : 0, (c, v) => c.MaintainCombatRange = v != 0, 1),
+        new("悬崖保护", c => c.CliffGuard ? 1 : 0, (c, v) => c.CliffGuard = v != 0, 1),
+        new("跳过无敌目标", c => c.SkipInvincibleTargets ? 1 : 0, (c, v) => c.SkipInvincibleTargets = v != 0, 1),
+        new("适配职能技能", c => c.AdaptRoleActions ? 1 : 0, (c, v) => c.AdaptRoleActions = v != 0, 1),
+        new("自动冲刺", c => c.AutoSprint ? 1 : 0, (c, v) => c.AutoSprint = v != 0, 1),
+        new("仅收刀时自动冲刺", c => c.AutoSprintOnlyWhenSheathed ? 1 : 0, (c, v) => c.AutoSprintOnlyWhenSheathed = v != 0, 1),
+        new("交互时自动修理", c => c.AutoRepairAtNpc ? 1 : 0, (c, v) => c.AutoRepairAtNpc = v != 0, 1),
+        new("旗标路线", c => c.FlagFare, (c, v) => c.FlagFare = v, 0, "费用"));
+
     private void DrawAppearance()
     {
         if (openAppearance)
@@ -269,6 +295,7 @@ internal sealed partial class WindowManagerModule
                     if (ToolboxUi.Toggle("显示当前角色名", ref showName))
                         StoreAppearance(c => c.ShowCharacterName = showName);
                     if (ImGui.IsItemHovered()) ImGui.SetTooltip("同时控制底栏、欢迎页和运行总览的角色名显示。");
+                    recommended.Draw(preferences.Current, StoreAppearance, "包含战斗走位、旗标路线和消耗金币的 NPC 自动修理，保留私人配置。");
                     DrawColorEditor();
                     DrawMousePreference(true);
                     var enabled = preferences.Current.ShowWelcome;

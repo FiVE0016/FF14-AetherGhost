@@ -12,6 +12,11 @@ void Check(bool ok, string name)
 }
 
 RangeEvidenceTests.Run(Check);
+Check(MeleeHint.TrySolver(1, 66, 0, 0, -1, out var rearHint) && rearHint.Satisfied && rearHint.Side == MeleeSide.Rear, "RSR rear");
+Check(MeleeHint.TrySolver(2, 56, 0, 1, 0, out var flankHint) && flankHint.Satisfied && flankHint.Side == MeleeSide.Flank, "RSR flank");
+Check(MeleeHint.TrySolver(1, 66, MathF.PI, 0, -1, out var frontHint) && !frontHint.Satisfied &&
+    !MeleeHint.TrySolver(3, 0, 0, 0, 0, out _) && !MeleeHint.TrySolver(1, 66, float.NaN, 1, 1, out _),
+    "RSR front and unsupported directions");
 Check(NorthTiming.CanWait(1.15f, 0.05f) && NorthTiming.CanWait(1.25f, 0), "time to finish moving");
 Check(!NorthTiming.CanWait(0.85f, 0) && !NorthTiming.CanWait(1f, 0.20f), "preserve last weave opportunity");
 Check(!NorthTiming.CanWait(float.NaN, 0) && !NorthTiming.CanWait(1.26f, 0) &&

@@ -13,6 +13,7 @@ namespace LocalToolkit;
 
 internal sealed partial class AoePositionModule
 {
+    private readonly RotationSolverLink rangeSolver = new(pi);
     private long nextRangeTrace, nextRangeRetry, nextRangeSummary;
     private readonly MeleeSoloTarget rangeSolo = new();
     internal void ClearRangeTarget(ulong id) => rangeSolo.ManualClear(id);
@@ -68,8 +69,12 @@ internal sealed partial class AoePositionModule
         if (hit.Target != id) hit = default;
         var age = hit.Target == 0 ? -1 : now - hit.At;
         var recent = age is >= 0 and <= 3500;
-        var next = CombatNextStrike.Resolve(data, wrath, player, client.TerritoryType, id, now, hit.Action);
-        var live = proposal == id && next.Known;
+        var solverSkill = rangeSolver.NextGcd(id, out _);
+        var next = solverSkill != 0 ? CombatNextStrike.Read(data, solverSkill, player.Level) :
+            CombatNextStrike.Resolve(data, wrath, player, client.TerritoryType, id, now, hit.Action);
+        if (solverSkill != 0 && CombatRangePolicy.ReturnAction(job, solverSkill) is > 0 and var close)
+            next = CombatNextStrike.Read(data, close, player.Level);
+        var live = (solverSkill != 0 || proposal == id) && next.Known;
         if (!recent && (!inDuty || (proposal != 0 && proposal != id)))
             return "等待同一敌人的有效攻击。";
         var source = live ? "循环候选" : "垫招后恢复主循环";
@@ -97,7 +102,7 @@ internal sealed partial class AoePositionModule
         {
             var enmity = enemy.TargetObjectId == player.GameObjectId ||
                 WrathTankTargetAdapter.ReadLocalEnmity(enemy.EntityId, UIState.Instance()) >= 0;
-            if (!CombatRangePolicy.MayResume(inDuty, rotation.HasFunction && rotation.InvokeFunc(),
+            if (!CombatRangePolicy.MayResume(inDuty, solverSkill != 0 || rotation.HasFunction && rotation.InvokeFunc(),
                     live, enmity, hit.Confirmed, age))
                 return Report("等待副本自动循环及同目标交战依据。", "未满足接近条件");
             basis = live ? "副本循环正在选招" : hit.Confirmed ? "副本同目标攻击断档" : "副本自动循环与本人仇恨";

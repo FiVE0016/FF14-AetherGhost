@@ -99,6 +99,7 @@ internal sealed partial class WindowManagerModule
         pi.UiBuilder.ShowUi += ShowGroups;
         restoreAt = DateTime.UtcNow;
         framework.Update += OnFrameworkUpdate;
+        pi.ActivePluginsChanged += OnWindowOwnerChanged;
         menuRoute = HostMenuRoute.TryCreate(interop, gamepad, log, OpenManagement);
     }
 
@@ -410,6 +411,13 @@ internal sealed partial class WindowManagerModule
         var candidates = manager!.Candidates().Where(x => x.Title.Contains(filter, StringComparison.CurrentCultureIgnoreCase)).ToList();
         ImGui.TextUnformatted($"可托管窗口：{candidates.Count}");
         ToolboxHelp.Inline(WindowHelpTopics.AddToGroup);
+        ToolboxHelp.SameLineIfFits(ImGui.GetFontSize() * 11);
+        if (ImGui.SmallButton("查找未列出的窗口"))
+        {
+            Remember();
+            windowTab = 4;
+            ResetWindowInspection();
+        }
         ImGui.BeginChild("AvailableWindows", new Vector2(0, Math.Max(ImGui.GetFrameHeightWithSpacing() * 5,
             ImGui.GetContentRegionAvail().Y)), true);
         try
@@ -683,6 +691,7 @@ internal sealed partial class WindowManagerModule
         pi.UiBuilder.HideUi -= HideGroups;
         pi.UiBuilder.ShowUi -= ShowGroups;
         framework.Update -= OnFrameworkUpdate;
+        pi.ActivePluginsChanged -= OnWindowOwnerChanged;
         launcherIcons?.Dispose();
         installerIcons.Dispose();
         manager?.Dispose();

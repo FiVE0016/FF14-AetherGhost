@@ -40,7 +40,7 @@ internal sealed partial class WindowManagerModule
             }
             Add(ToolPage.Overview, "AETHER GHOST 外观", "外观", "界面透明度 欢迎页 开屏 接管系统菜单", new(Appearance: true));
             for (var i = 0; i < WindowTabs.Length; i++)
-                Add(ToolPage.Windows, WindowTabs[i], "", "", new(Window: i));
+                Add(ToolPage.Windows, WindowTabs[i], "", i == 4 ? "窗口来源 屏幕外 离屏 复位 雷达 BMR 悬浮窗 特殊图层" : "", new(Window: i));
             foreach (var tab in Enum.GetValues<CenterTab>())
             {
                 if (tab == CenterTab.Health) continue;

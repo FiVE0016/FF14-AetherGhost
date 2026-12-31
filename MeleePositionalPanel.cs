@@ -28,7 +28,7 @@ internal static class MeleePositionalPanel
         var jobs = config.MeleePositionalJobs;
         var changed = ImGui.Checkbox("启用近战自动身位协调", ref enabled);
         ToolboxHelp.Inline(ToolboxHelp.MeleePositionals);
-        ImGui.TextWrapped("WrathCombo 负责技能，BossMod 负责移动。躲避机制和手动走位优先。");
+        ImGui.TextWrapped("技能预测来自 WrathCombo 或 Rotation Solver Reborn（RSR）。RSR 核对下一次 GCD，BossMod 负责移动。躲避机制和手动走位优先。");
         ImGui.PushTextWrapPos(0f);
         try { ImGui.TextUnformatted(module.Status); }
         finally { ImGui.PopTextWrapPos(); }

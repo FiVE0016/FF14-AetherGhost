@@ -69,8 +69,10 @@ internal sealed partial class NavigationManager : IDisposable
 
     private void PluginsChanged(IActivePluginsChangedEventArgs _) => Interlocked.Exchange(ref dirty, 1);
 
+    private readonly TravelActivity travelActivity = new("LocalToolkit");
     private void Update(IFramework _)
     {
+        travelActivity.Set(Flag?.Busy == true || WorldVisit?.Active == true);
         var now = Environment.TickCount64;
         if (now < nextPoll && Volatile.Read(ref dirty) == 0) return;
         nextPoll = now + 200;
@@ -185,6 +187,7 @@ internal sealed partial class NavigationManager : IDisposable
     {
         disposed = true;
         framework.Update -= Update;
+        travelActivity.Dispose();
         pi.ActivePluginsChanged -= PluginsChanged;
     }
 }
