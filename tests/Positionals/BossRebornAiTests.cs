@@ -27,6 +27,25 @@ internal static class BossRebornAiTests
             "ActionTweaksConfig", "PartyRolesConfig" })
             if (!nodes.Contains(B(name))) nodes.Add(B(name), Blank(name));
         var config = nodes[B("AI.AIConfig")]!;
+        // Check the installed method and field layout without initializing native input hooks.
+        var guardBinding = Activator.CreateInstance(K("FieldMovementGuard+Binding"), Instance, null, [boss], null)!;
+        check(Read(guardBinding, "Execute") is MethodInfo { Name: "Execute" } &&
+            Read(guardBinding, "Direction") is FieldInfo { Name: "DesiredDirection" }, "BMR ordinary steering binding");
+        var watch = Activator.CreateInstance(K("FieldMovementGuard+IdleWatch"), true)!;
+        var observe = watch.GetType().GetMethod("Block", Instance)!
+            .CreateDelegate<Func<long, Vector3, bool, bool>>(watch);
+        var point = new Vector3(10, 3, 12);
+        check(!observe(100, point, false) && !observe(600, point, false) &&
+            !observe(1100, point, false) && !observe(1599, point, false) &&
+            observe(1600, point, false), "BMR stationary steering yields after 1.5 seconds");
+        check(observe(1650, point + new Vector3(.05f, 0, 0), false) &&
+            !observe(1666, point + Vector3.UnitX, false), "BMR guard releases after real displacement");
+        check(observe(1700, point, true) && !observe(1720, point, false),
+            "exclusive task steering expires as soon as the owner releases it");
+        for (int i = 0; i < 20; i++)
+            check(!observe(1750 + i * 250, point + Vector3.UnitZ * i, false), "normal BMR motion is preserved");
+        check(!observe(8200, point, false) && !observe(8800, point, false),
+            "missing observations do not count as running in place");
         var targetAdapter = K("BossTargetPriorityAdapter");
         check(targetAdapter.GetMethod("Supports", Static)!.Invoke(null, [boss]) is true, "BMR hard target writer");
         var adapter = K("BossRotationTargetAdapter");

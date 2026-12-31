@@ -65,6 +65,22 @@ internal static class BossSwitchTests
         }
     }
 
+    private sealed class FolderManager(Guid id)
+    {
+        public object ActiveProfile { get; set; } = new();
+        public bool InFolder;
+        public bool Enabled;
+        public bool IsInAnyCustomFolder(Guid key) => key == id && InFolder;
+        public IReadOnlyList<Guid> GetStoredPluginStateIDs() => [id];
+        public bool? TryGetPluginEnabledState(Guid key) => key == id ? Enabled : null;
+        public Task SetPluginEnabledStateAsync(Guid key, string name, bool enabled, bool apply)
+        {
+            if (apply || key != id) throw new InvalidOperationException("unexpected change");
+            Enabled = enabled;
+            return Task.CompletedTask;
+        }
+    }
+
     private static async Task ProfileChecks(Type loader, Action<bool, string> check)
     {
         const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Static;
@@ -108,6 +124,21 @@ internal static class BossSwitchTests
         current.Ids = [id];
         current.Saved = null;
         check(Now() == null, "15.0.5 removed after snapshot");
+
+        var folders = new FolderManager(id);
+        var latest = contract(folders.GetType());
+        var bind = loader.GetMethod("BindState", flags)!
+            .CreateDelegate<Func<object, object, MethodInfo, Func<Guid, bool?>>>();
+        var active = bind(folders, owner(folders), latest.Wants);
+        check(active(id) == false && active(Guid.Empty) == null, "active profile reads individual state");
+        await (Task)latest.Save.Invoke(folders, [id, "Example", true, false])!;
+        check(active(id) == true, "active profile updates only one plugin");
+        folders.InFolder = true;
+        check(active(id) == null, "custom folder remains protected");
+        folders.InFolder = false;
+        folders.ActiveProfile = new();
+        check(active(id) == null && bind(folders, owner(folders), latest.Wants)(id) == true,
+            "profile switch invalidates old operation even with identical plugin state");
     }
 
     internal static async Task Run(Assembly toolkit, Assembly api, Action<bool, string> check)

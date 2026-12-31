@@ -2,7 +2,7 @@
   "Author": "FiVE0016",
   "Name": "AETHER GHOST",
   "InternalName": "LocalToolkit",
-  "AssemblyVersion": "1.0.10.179",
+  "AssemblyVersion": "1.0.10.180",
   "Punchline": "让你的插件彼此配合。找出重复功能，选择由谁接管，关错了也能单独恢复。",
   "Description": "读条时明明关掉了移动限制，为什么还是迈不开步？\n如果 Daily Routines 和 BossMod Reborn 都在限制移动，AETHER GHOST 会把两个开关列在同一页。你可以只关掉其中一项，也能在「恢复记录」里单独恢复。在原插件里改过的开关，还能到「外部变更」核对。\n\n职业热键栏　换职业时，同类技能共用键位。当前职业没有的技能显示禁止图标，原有配置照常保留。\n窗口组合　把常用插件收进一组标签页，跨屏摆放、排序并恢复布局。\n轨道转移　跨服、回旅馆、前往住宅，或直达分队兵营和交军票的地点。\n战斗协调　配合 BossMod Reborn 和 WrathCombo 调整近战身位，读条遇到危险时判断能否滑步离开。\n\n输入 /windowfix 打开，在「插件中心 → 诊断 → 重复功能」查看支持的模块。/agtravel stop 停止旅行，已提交的传送或排队可能仍需在游戏中取消。\n与修理 NPC 交互时，默认可能花费金币自动修理。可在「道具与收纳 → 自动修理」关闭。\n第三方插件存在账号处罚风险。启用前请查看使用说明与非商业许可。",
   "ApplicableVersion": "any",

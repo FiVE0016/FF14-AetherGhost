@@ -19,6 +19,7 @@ internal sealed unsafe partial class SheathedAutomationModule : IDisposable
     private readonly IPluginLog log;
     private readonly Func<bool>? hasManualAttackTarget;
     private readonly SheathedAutomationAdapters adapters;
+    private readonly FieldMovementGuard movement;
     private readonly ICallGateProvider<bool> pause;
     private readonly ICallGateSubscriber<bool> questRunning, fieldCombat;
     private readonly ICallGateSubscriber<bool> lifestreamBusy;
@@ -56,6 +57,7 @@ internal sealed unsafe partial class SheathedAutomationModule : IDisposable
         bossAi = pi.GetIpcSubscriber<bool>("BossMod.AI.IsEnabled");
         rebornNavigating = pi.GetIpcSubscriber<bool>("BossMod.AI.IsNavigating");
         this.navigation = navigation;
+        movement = new(pi, client, objects, condition, log);
         pause = pi.GetIpcProvider<bool>("LocalToolkit.SheathedAutomation.IsPaused");
         pause.RegisterFunc(IsPaused);
         framework.Update += Update;
@@ -148,6 +150,7 @@ internal sealed unsafe partial class SheathedAutomationModule : IDisposable
         if (disposed || !daily.Ready) return;
         try
         {
+            movement.Update(Environment.TickCount64, navigation?.Poll().Active == true, Running(fieldCombat));
             PartyRoster();
             var problem = Enabled || preferences.Current.ManualActionPriority || preferences.Current.SmartEvade || preferences.Current.WaitForFirstCountdown || preferences.Current.ApproachBlockedTarget || preferences.Current.MeleePositionals ||
                 preferences.Current.AutoAoePosition || preferences.Current.MaintainCombatRange
@@ -196,6 +199,7 @@ internal sealed unsafe partial class SheathedAutomationModule : IDisposable
         if (disposed) return;
         disposed = true;
         framework.Update -= Update;
+        movement.Dispose();
         pause.UnregisterFunc();
         if (framework.IsInFrameworkUpdateThread || framework.IsFrameworkUnloading) adapters.Dispose();
         else _ = framework.RunOnFrameworkThread(adapters.Dispose);

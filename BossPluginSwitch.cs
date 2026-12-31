@@ -124,6 +124,19 @@ internal static class BossPluginLoader
 
     // CN 15.0.5 moved individual settings out of DefaultProfile. Its profiles
     // are now collections, and must never be edited to toggle a single plugin.
+    // The newer host stores independent choices on the active profile and
+    // groups plugins into folders. Bind only a complete known API pair.
+    private static (MethodInfo Member, MethodInfo Stored) CollectionMethods(Type manager)
+    {
+        bool folders = manager.GetProperty("ActiveProfile")?.GetMethod != null;
+        var member = manager.GetMethod(folders ? "IsInAnyCustomFolder" : "IsInAnyCustomProfile", [typeof(Guid)]);
+        var stored = manager.GetMethod(folders ? "GetStoredPluginStateIDs" : "GetStoredPluginStateIds", Type.EmptyTypes);
+        if (member?.ReturnType != typeof(bool) || member.IsStatic ||
+            stored?.ReturnType != typeof(IReadOnlyList<Guid>) || stored.IsStatic)
+            throw new NotSupportedException("未能核实卫月插件合集接口。");
+        return (member, stored);
+    }
+
     private static (MethodInfo Save, MethodInfo Wants) StateMethods(Type manager)
     {
         var legacy = manager.GetProperty("DefaultProfile");
@@ -133,17 +146,25 @@ internal static class BossPluginLoader
         var wants = owner.GetMethod(legacy == null ? "TryGetPluginEnabledState" : "WantsPlugin", [typeof(Guid)]);
         if (save?.ReturnType != typeof(Task) || save.IsStatic || save.GetParameters()[3].Name != "apply" ||
             wants?.ReturnType != typeof(bool?) || wants.IsStatic ||
-            (legacy == null
-                ? manager.GetMethod("IsInAnyCustomProfile", [typeof(Guid)])?.ReturnType != typeof(bool) ||
-                  manager.GetMethod("GetStoredPluginStateIds", Type.EmptyTypes)?.ReturnType != typeof(IReadOnlyList<Guid>)
-                : legacy.GetMethod == null || manager.GetProperty("Profiles")?.GetMethod == null ||
-                  owner.GetProperty("Plugins")?.GetMethod == null))
+            legacy != null && (legacy.GetMethod == null || manager.GetProperty("Profiles")?.GetMethod == null ||
+                               owner.GetProperty("Plugins")?.GetMethod == null))
             throw new NotSupportedException("未能核实卫月单插件启用状态接口。");
+        if (legacy == null) _ = CollectionMethods(manager);
         return (save, wants);
     }
 
     internal static object StateOwner(object profiles) => profiles.GetType().GetProperty("DefaultProfile") == null
         ? profiles : Read<object>(profiles, "DefaultProfile");
+
+    // The manager object survives profile switches. Recheck the original
+    // active profile before each write, including rollback after an await.
+    internal static Func<Guid, bool?> BindState(object profiles, object owner, MethodInfo wants)
+    {
+        var active = profiles.GetType().GetProperty("ActiveProfile");
+        object? original = active?.GetValue(profiles);
+        return id => active == null || original != null && ReferenceEquals(active.GetValue(profiles), original)
+            ? StateSnapshot(profiles, owner, wants)(id) : null;
+    }
 
     // A missing, duplicated, temporarily overridden or collection-managed entry
     // is ineligible, even if its current enabled value happens to match.
@@ -153,11 +174,9 @@ internal static class BossPluginLoader
         var read = wants.CreateDelegate<Func<Guid, bool?>>(owner);
         if (ReferenceEquals(profiles, owner))
         {
-            var type = profiles.GetType();
-            var member = type.GetMethod("IsInAnyCustomProfile", [typeof(Guid)])!
-                .CreateDelegate<Func<Guid, bool>>(profiles);
-            var stored = type.GetMethod("GetStoredPluginStateIds", Type.EmptyTypes)!
-                .CreateDelegate<Func<IReadOnlyList<Guid>>>(profiles)();
+            var methods = CollectionMethods(profiles.GetType());
+            var member = methods.Member.CreateDelegate<Func<Guid, bool>>(profiles);
+            var stored = methods.Stored.CreateDelegate<Func<IReadOnlyList<Guid>>>(profiles)();
             var unique = stored.GroupBy(id => id).Where(g => g.Key != Guid.Empty && g.Count() == 1)
                 .Select(g => g.Key).ToHashSet();
             return id => unique.Contains(id) && !member(id) ? read(id) : null;
@@ -196,6 +215,7 @@ internal static class BossPluginLoader
         if (!Read<bool>(manager, "PluginsReady") || Read<bool>(manager, "SafeMode") || Read<bool>(profiles, "IsBusy"))
             throw new BossSwitchUnavailable("卫月正在加载、应用合集或处于安全模式，暂时不能切换。");
         var profile = StateOwner(profiles);
+        var persisted = BindState(profiles, profile, contract.Wants);
         var all = Read<IEnumerable>(manager, "InstalledPlugins").Cast<object>().ToArray();
         BossEndpoint Find(string name)
         {
@@ -207,7 +227,7 @@ internal static class BossPluginLoader
                 Read<bool>(Read<object>(p, "Manifest"), "ScheduledForDeletion"))
                 throw new BossSwitchUnavailable($"{name} 已过期、停用或计划删除，请先在卫月检查。");
             var id = Read<Guid>(p, "EffectiveWorkingPluginId");
-            bool Wanted() => StateSnapshot(profiles, profile, contract.Wants)(id) is bool enabled &&
+            bool Wanted() => persisted(id) is bool enabled &&
                 enabled == Read<bool>(p, "IsWantedByAnyProfile") ? enabled :
                 throw new BossSwitchUnavailable("请在卫月检查插件合集、临时状态和启用设置。");
             Task Save(bool enabled)

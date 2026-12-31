@@ -109,15 +109,16 @@ internal static partial class PluginCatalog
         var contract = BossPluginLoader.Contract(Api);
         var profiles = Service(Api, Profiles);
         var profile = BossPluginLoader.StateOwner(profiles);
+        var persisted = BossPluginLoader.BindState(profiles, profile, contract.Wants);
         var id = Get<Guid>(plugin, "EffectiveWorkingPluginId");
 
         string State() => Get<object>(plugin, "State").ToString()!;
-        bool Wanted() => contract.Wants.Invoke(profile, [id]) is bool wanted &&
+        bool Wanted() => persisted(id) is bool wanted &&
             wanted == Get<bool>(plugin, "IsWantedByAnyProfile") ? wanted : throw new InvalidOperationException();
         bool Current() => SameInstance() && id == Get<Guid>(plugin, "EffectiveWorkingPluginId") &&
             !Get<ILocalPluginManifest>(plugin, "Manifest").ScheduledForDeletion &&
             !Get<bool>(profiles, "IsBusy") && !Get<bool>(manager, "SafeMode") && !InstallerBusy(Api) &&
-            BossPluginLoader.StateSnapshot(profiles, profile, contract.Wants)(id).HasValue;
+            persisted(id).HasValue;
         Task Save(bool value) => (Task)contract.Save.Invoke(profile, [id, name, value, false])!;
         Task Load() => (Task)contract.Load.Invoke(plugin, [PluginLoadReason.Installer, false, CancellationToken.None])!;
         Task Unload() => (Task)contract.Unload.Invoke(plugin, [contract.Mode])!;
