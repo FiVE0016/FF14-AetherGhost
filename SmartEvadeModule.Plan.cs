@@ -142,7 +142,7 @@ internal sealed unsafe partial class SmartEvadeModule
             nextReturn = now + 800;
         }
         else nextAction = now + 800;
-        var ok = m->UseActionLocation(ActionType.Action, best.Skill, best.Target, &point, 0, 0);
+        var ok = OwnedGameAction.Location(m, best.Skill, best.Target, &point);
         var seq = m->LastUsedActionSequence;
         var request = seq != startSeq ? seq : 0u;
         if (ok || request != 0)

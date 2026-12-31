@@ -226,7 +226,7 @@ internal sealed unsafe class PveAutoAttack(ToolboxPreferences preferences, IFram
         var manager = ActionManager.Instance();
         return manager != null && !manager->ActionQueued && manager->AreaTargetingActionId == 0 &&
             ActionManager.MemberFunctionPointers.UseAction != null &&
-            manager->UseAction(ActionType.GeneralAction, 1, 0xE0000000);
+            OwnedGameAction.Submit(manager, ActionType.GeneralAction, 1, 0xE0000000);
     }
 
     private void Release()

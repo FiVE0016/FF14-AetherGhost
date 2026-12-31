@@ -68,6 +68,8 @@ internal sealed partial class WindowManagerModule
             ["自动修理"] = new("已装备与兵装库", new("套装更新", MaintenanceHelpTopics.BestGearset), Health),
             ["自动喝药"] = new("战斗和副本条件", Guard, Bar),
             ["内存诊断"] = new("常驻内存与缓存", Frame, Health),
+            ["重复功能"] = new("自动检测与恢复", Plugins, Memory),
+            ["最近事件"] = new("寻路状态与插件联动", RoutePlan, Boss, Plugins, Host),
             ["窗口诊断"] = new("帧耗时与窗口缩放", Memory, Mouse, Host),
             ["身位诊断"] = new("实战记录与复盘", Side, Range),
             ["插件图标"] = new("图标补齐与重读", Plugins, Repos),
@@ -82,7 +84,6 @@ internal sealed partial class WindowManagerModule
             ["插件汉化"] = new("", Plugins, Host, Health),
             ["插件中心"] = new("", Health, Repos, Icons, Memory),
             ["卫月设置"] = new("", Plugins, Frame, Mouse),
-            ["总览"] = new("", Join, Res, Dash, Health, Memory),
         };
     }
 
@@ -92,7 +93,7 @@ internal sealed partial class WindowManagerModule
         ImGui.PushID("##related");
         try
         {
-            ImGui.TextDisabled(title == "总览" ? "直达" : "相关");
+            ImGui.TextDisabled("相关");
             foreach (var route in info.Links)
             {
                 SameLineIfFits(ImGui.CalcTextSize(route.Label).X + 2 * ImGui.GetStyle().FramePadding.X);

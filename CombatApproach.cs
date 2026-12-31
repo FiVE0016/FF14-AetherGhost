@@ -186,15 +186,7 @@ internal sealed unsafe class CombatApproach : IDisposable
         {
             var start = player.Position;
             var destination = target.Position;
-            Task<IReadOnlyList<Vector3>> query;
-            try { query = binding.Driver.Calculate(binding.Provider, start, destination, cancellation.Token); }
-            catch (NavigationDeclined) when (binding.Engine == NavigationEngine.Navex &&
-                navigation.Mode == NavigationMode.PreferRealm)
-            {
-                if (navigation.Acquire(excludeNavex: true) is not { } fallback) throw;
-                binding = fallback;
-                query = binding.Driver.Calculate(binding.Provider, start, destination, cancellation.Token);
-            }
+            var query = Calculate(ref binding, start, destination, cancellation.Token);
             attempt = new(intent, binding, navigation.Mode, territory, player, destination, cancellation, query, now + FindTimeout);
             retry = new(territory, player.GameObjectId, intent.Target, start, destination, now + RetryWindow, retries + 1);
             nextAttempt = now + RetryDelay;
@@ -205,6 +197,25 @@ internal sealed unsafe class CombatApproach : IDisposable
         {
             cancellation.Dispose();
             throw;
+        }
+    }
+
+    private NavigationBinding? Next(NavigationEngine engine) =>
+        navigation.Mode != NavigationMode.PreferRealm || engine == NavigationEngine.Realm ? null :
+        navigation.Acquire(excludeNavex: engine != NavigationEngine.Sparrow,
+            excludeVnav: engine == NavigationEngine.Vnav, excludeSparrow: true);
+
+    private Task<IReadOnlyList<Vector3>> Calculate(ref NavigationBinding binding, Vector3 start, Vector3 destination,
+        CancellationToken token)
+    {
+        while (true)
+        {
+            try { return binding.Driver.Calculate(binding.Provider, start, destination, token); }
+            catch (NavigationDeclined)
+            {
+                if (Next(binding.Engine) is not { } fallback) throw;
+                binding = fallback;
+            }
         }
     }
 
@@ -280,18 +291,19 @@ internal sealed unsafe class CombatApproach : IDisposable
             return;
         }
 
-        var resultPath = running.Pathfind.GetAwaiter().GetResult();
+        var resultPath = running.Pathfind.IsFaulted && binding.Engine == NavigationEngine.Sparrow ?
+            Array.Empty<Vector3>() : running.Pathfind.GetAwaiter().GetResult();
+        _ = running.Pathfind.Exception;
         var waypoints = BoundRoute(player.Position, resultPath);
         // Navex executes a plan ID, not an edited list. A bounded prefix must
         // never be mistaken for permission to execute the entire original path.
         if (waypoints.Count == 0 || binding.Engine == NavigationEngine.Navex && !waypoints.SequenceEqual(resultPath))
         {
             if (binding.Driver is NavexNavigation driver) driver.Abandon(binding.Provider);
-            if (running.Mode == NavigationMode.PreferRealm && binding.Engine != NavigationEngine.Realm &&
-                navigation.Acquire(excludeNavex: true, excludeVnav: binding.Engine == NavigationEngine.Vnav) is { } fallback)
+            if (Next(binding.Engine) is { } fallback)
             {
+                running.Pathfind = Calculate(ref fallback, player.Position, running.Destination, running.Cancellation.Token);
                 running.Binding = fallback;
-                running.Pathfind = fallback.Driver.Calculate(fallback.Provider, player.Position, running.Destination, running.Cancellation.Token);
                 running.Deadline = now + FindTimeout;
                 navigation.Report($"{binding.Name} 无可用短途路径，改由 {fallback.Name} 算路。");
                 return;

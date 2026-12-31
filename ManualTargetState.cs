@@ -17,6 +17,9 @@ internal sealed class ManualTargetState
     internal BorrowedTarget? Borrowed => Volatile.Read(ref borrowed);
     internal ulong Visible => Borrowed?.Id ?? Locked;
 
+    internal bool CanWriteFieldTarget(bool countdown, bool manualInput, bool softTarget) =>
+        Locked == 0 && Borrowed == null && !countdown && !manualInput && !softTarget;
+
     // A regular target that was not locked by us belongs to the player or another
     // plugin. Never erase it to manufacture an empty target, including during reload.
     internal bool ShouldRoute(bool manual, bool empty, ulong current, bool temporary) =>

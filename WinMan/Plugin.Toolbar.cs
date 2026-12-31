@@ -36,11 +36,11 @@ internal sealed partial class WindowManagerModule
         if (Tool(Glyph.Book, new(right - slot * .5f, mid), em, "使用说明", manual))
         {
             if (manual && trail is { Count: > 0 }) GoBack();
-            else Navigate(manual ? ToolPage.Overview : ToolPage.Manual);
+            else SelectMenu(manual ? null : ToolPage.Manual);
         }
-        if (Tool(Glyph.Star, new(right - slot * 1.5f, mid), em, "我的收藏", favorites))
+        if (Tool(Glyph.Star, new(right - slot * 1.5f, mid), em, "我的收藏", ShowingFavorites))
         {
-            if (favorites) GoBack();
+            if (ShowingFavorites) GoBack();
             else SelectMenu(null);
         }
         right -= slot * 2 + .38f * em;
@@ -114,7 +114,7 @@ internal sealed partial class WindowManagerModule
         var a = new Vector2(left, mid - h * .5f);
         var b = new Vector2(right, a.Y + h);
         var reset = search.Length > 0;
-        var back = !reset && (favorites || trail is { Count: > 0 });
+        var back = !reset && trail is { Count: > 0 };
         var icon = right - left > 6 * em;
         draw.AddRectFilled(a, b, UiPaint.Ink(UiPart.Input, ToolboxUi.Backdrop(0xA234302C)), .24f * em);
         if (icon)
@@ -134,7 +134,6 @@ internal sealed partial class WindowManagerModule
                 right - input >= 8 * em ? "搜索功能或命令" : "搜索", ref search, 128);
             if (changed)
             {
-                favorites = false;
                 destination = null;
             }
             // Don't treat an Enter that committed IME text as a navigation request.
@@ -179,14 +178,15 @@ internal sealed partial class WindowManagerModule
             ImGui.SetClipboardText("/windowfix");
             copiedUntil = Environment.TickCount64 + 2500;
         }
-        var status = Player.FooterText(ShowCharacterName);
+        var player = Player;
+        var status = player.FooterText(ShowCharacterName);
         if (!wide) status += "    ·    v" + DisplayVersion;
         Icon(Glyph.Eye, new(pos.X + pad + .42f * em, mid), .9f * em, Muted);
         var text = new Vector2(pos.X + pad + 1.42f * em, mid);
         var end = new Vector2(right - em, pos.Y + height);
         Label(text, status, Text, end.X - text.X);
         if (ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(pos, end))
-            ImGui.SetTooltip(status);
+            ImGui.SetTooltip(player.LoggedIn ? player.ProfileTooltip(ShowCharacterName) + "\nv" + DisplayVersion : status);
     }
 
     private static bool PointerOverItem() => ImGui.IsItemHovered() &&

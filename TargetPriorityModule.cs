@@ -42,12 +42,17 @@ internal sealed class TargetPriorityModule : IDisposable
     private readonly WrathActionTargetAdapter wrathAction;
     private readonly AutoDutyTargetPriorityAdapter dutyActions;
     private readonly ManualTargetInput? input;
+#if JOURNAL
+    private string? journalSelection;
+    private TargetBorrower journalBorrower;
+#endif
     private readonly ICallGateProvider<ulong> lockedTarget;
     private readonly ICallGateProvider<ulong> actionTarget;
     private readonly ICallGateSubscriber<bool> actionGuardReady;
     private readonly ICallGateSubscriber<bool> lifestreamBusy;
     private readonly ICallGateSubscriber<bool> questRunning;
     private readonly ICallGateSubscriber<bool> realmPathing;
+    private readonly ICallGateSubscriber<ulong, ulong, bool> fieldTargetWrite;
     private bool travelOverridden;
     private readonly bool registered;
     private volatile bool enabled;
@@ -110,6 +115,7 @@ internal sealed class TargetPriorityModule : IDisposable
         lifestreamBusy = pi.GetIpcSubscriber<bool>("Lifestream.IsBusy");
         questRunning = pi.GetIpcSubscriber<bool>("Questionable.IsRunning");
         realmPathing = pi.GetIpcSubscriber<bool>("MappingTheRealm.IsPathing");
+        fieldTargetWrite = pi.GetIpcSubscriber<ulong, ulong, bool>("Wayfinder.FieldCombat.TargetWrite");
         lockedTarget = pi.GetIpcProvider<ulong>("LocalToolkit.ManualTargetPriority.GetLockedTargetId");
         actionTarget = pi.GetIpcProvider<ulong>("LocalToolkit.ManualTargetPriority.GetActionTarget");
 
@@ -117,7 +123,14 @@ internal sealed class TargetPriorityModule : IDisposable
         {
             input = new ManualTargetInput(lifecycle, scanner, interop, framework, log, WatchTargetInput, AllowChange, ApplyManualInput,
                 automationPaused, IsBorrowerActive, ApplyBorrowedTarget, () => state.Borrowed == null, pi)
-            { CanUseTravelTarget = CanUseTravelTarget };
+            {
+                CanUseTravelTarget = CanUseTravelTarget,
+                FieldTargetWrite = (from, to) => fieldTargetWrite.HasFunction && fieldTargetWrite.InvokeFunc(from, to),
+                CanWriteFieldTarget = () => gameReady && !disposed && client.IsLoggedIn && !client.IsPvP &&
+                    !condition[ConditionFlag.BetweenAreas] && !condition[ConditionFlag.BetweenAreas51] &&
+                    state.CanWriteFieldTarget(preferences.WaitingForCountdown, preferences.ManualActions?.Holding == true,
+                        targets.SoftTarget != null)
+            };
             log.Information("手动目标优先的目标输入接口已就绪。");
             log.Information("[PvE 自动普攻] 开关 {Enabled}，原生普攻与距离接口就绪 {Ready}。", autoAttack.Enabled, PveAutoAttack.NativeReady);
         }
@@ -360,6 +373,9 @@ internal sealed class TargetPriorityModule : IDisposable
 
     private void ApplyBorrowedTarget(TargetBorrower owner, ulong id)
     {
+#if JOURNAL
+        if (JourneyJournal.Active && JourneyJournal.Enabled) journalBorrower = owner;
+#endif
         if (state.Borrowed?.Owner != owner)
             log.Information("[手动目标优先] {Plugin} 正在使用任务或传送目标。", BorrowerName(owner));
         state.Borrow(owner, id);
@@ -376,6 +392,9 @@ internal sealed class TargetPriorityModule : IDisposable
 
     private void ApplyManualInput(ulong id)
     {
+#if JOURNAL
+        if (JourneyJournal.Active && JourneyJournal.Enabled) journalSelection = id == 0 ? "取消选中" : "选中目标";
+#endif
         if (IsBorrowerActive(TargetBorrower.MappingTheRealm)) travelOverridden = true;
         RangeEvidence.Reset();
         autoAttack.Manual(id);
@@ -434,6 +453,20 @@ internal sealed class TargetPriorityModule : IDisposable
         {
             var loggedIn = client.IsLoggedIn;
             var pvp = loggedIn && client.IsPvP;
+#if JOURNAL
+            // Consume verified target callbacks without persisting any identifiers.
+            if (journalSelection != null || journalBorrower != TargetBorrower.None)
+            {
+                if (loggedIn && !pvp && JourneyJournal.Active)
+                {
+                    if (journalSelection != null) JourneyJournal.Note(journalSelection, source:"玩家输入");
+                    if (journalBorrower != TargetBorrower.None)
+                        JourneyJournal.Note("自动选中目标", source:BorrowerName(journalBorrower));
+                }
+                journalSelection = null;
+                journalBorrower = TargetBorrower.None;
+            }
+#endif
             var ready = daily.Ready;
             var config = preferences.Current;
             // Hand the BossMod target writer to DREDGEN only in PvP.
@@ -670,7 +703,7 @@ internal sealed class TargetPriorityModule : IDisposable
 
         var result = manager->GetActionStatus(ActionType.Action, adjusted, targetId);
         if (result == 0)
-            return manager->UseAction(ActionType.Action, actionId, targetId);
+            return OwnedGameAction.Submit(manager, ActionType.Action, actionId, targetId);
 
         if (result != CannotSpecifyTarget || targets.Target?.GameObjectId == targetId ||
             objects.LocalPlayer is not { } player ||
@@ -682,7 +715,7 @@ internal sealed class TargetPriorityModule : IDisposable
             WriteTarget(target);
             if (targets.Target?.GameObjectId != targetId || manager->GetActionStatus(ActionType.Action, adjusted, targetId) != 0)
                 return false;
-            return manager->UseAction(ActionType.Action, actionId, targetId);
+            return OwnedGameAction.Submit(manager, ActionType.Action, actionId, targetId);
         }
         finally
         {

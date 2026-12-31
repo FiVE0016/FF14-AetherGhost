@@ -142,7 +142,7 @@ internal sealed unsafe partial class PartySupport
             {
                 var accepted = AllianceSupportPolicy.IsRaise(spell) && RaiseGuard is { Automatic: true } guard
                     ? guard.Request(RaiseSource.Alliance, spell, chosen, false, false)
-                    : manager->UseAction(ActionType.Action, spell, chosen);
+                    : OwnedGameAction.Submit(manager, ActionType.Action, spell, chosen);
                 if (!accepted) return SkipAlliance("请求未受理");
                 queued = manager->ActionQueued && manager->QueuedActionId == spell && manager->QueuedTargetId.Id == chosen;
             }

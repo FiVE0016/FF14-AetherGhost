@@ -93,7 +93,7 @@ internal sealed unsafe class PlayerUtilityModule : IDisposable
                 return;
 
             nextSprint = now + 1_000;
-            if (manager->UseAction(ActionType.GeneralAction, SprintGeneralAction, NoTarget))
+            if (OwnedGameAction.Submit(manager, ActionType.GeneralAction, SprintGeneralAction, NoTarget))
                 log.Debug("[盾姿与冲刺] 已提交冲刺。");
         }
         catch (Exception error)
@@ -126,7 +126,7 @@ internal sealed unsafe class PlayerUtilityModule : IDisposable
             return false;
 
         stanceActivation.WaitForReply(now);
-        if (!manager->UseAction(ActionType.Action, stance.ActionId, NoTarget))
+        if (!OwnedGameAction.Submit(manager, ActionType.Action, stance.ActionId, NoTarget))
             return false;
         log.Information("[盾姿与冲刺] 已提交副本盾姿 {ActionId}。", stance.ActionId);
         return true;

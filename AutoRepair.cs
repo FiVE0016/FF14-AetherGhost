@@ -31,7 +31,7 @@ internal sealed unsafe class AutoRepair : IDisposable
     private readonly IObjectTable objects;
     private enum Phase { Settle, Switching, Prompt, Receipt, Done }
     private Phase phase;
-    private long next, stable, deadline, menuAt, opened;
+    private long next, stable, deadline, menuAt;
     private uint area;
     private ulong owner, menuNpc;
     private ushort repairId, menuId;
@@ -93,6 +93,21 @@ internal sealed unsafe class AutoRepair : IDisposable
         phase = Phase.Settle;
     }
 
+    internal void CancelPending()
+    {
+        Reset(false);
+        status = "已停止本次修理，等待下次打开修理窗口。";
+    }
+
+    private void RecheckCategory(long now, string message)
+    {
+        phase = Phase.Settle;
+        before = default;
+        amount = 0;
+        stable = now + 1500;
+        status = message;
+    }
+
     private void Finish(string message)
     {
         phase = Phase.Done;
@@ -143,7 +158,7 @@ internal sealed unsafe class AutoRepair : IDisposable
             }
             if (!Ready(gear)) return;
             if (yes != null && phase is not (Phase.Prompt or Phase.Receipt))
-            { Finish("已有确认窗口，未代为付款。"); return; }
+            { status = "等待当前确认窗口关闭，随后重新核对修理分类。"; return; }
             if (icon != null || text != null) return;
             Visit((AddonRepair*)gear, yes, now);
         }
@@ -312,13 +327,12 @@ internal sealed unsafe class AutoRepair : IDisposable
         if (repairId == 0)
         {
             repairId = window->Id;
-            opened = now;
             stable = now + 750;
             page = 0;
             status = "正在检查装备和兵装库。";
         }
-        if (repairId != window->Id || now - opened > 90000)
-        { Finish("修理窗口已变更或超时，不重复操作。"); return; }
+        if (repairId != window->Id)
+        { Finish("原修理窗口已更换。"); return; }
         if (now < stable || agent->IsAddonRefreshPending) return;
         var inventory = InventoryManager.Instance();
         if (inventory == null || InventoryManager.MemberFunctionPointers.GetGil == null) return;
@@ -342,7 +356,7 @@ internal sealed unsafe class AutoRepair : IDisposable
                 }
                 return;
             }
-            if (now >= deadline) Finish("修理分类未切换，已停止本次修理。");
+            if (now >= deadline) RecheckCategory(now, "等待修理分类刷新后重新选择。");
             return;
         }
         if (phase == Phase.Settle)
@@ -374,11 +388,11 @@ internal sealed unsafe class AutoRepair : IDisposable
                     return;
                 }
                 if (!CanPay(page, before.Count, before.Ceiling, amount, inventory->GetGil()))
-                { Finish("修理费未通过核验或金币不足，未付款。"); return; }
+                { RecheckCategory(now, "等待修理报价或余额更新。"); return; }
                 phase = Phase.Prompt;
                 deadline = now + 5000;
                 status = $"正在核实修理费用 {amount} 金币。";
-                if (!Press((AtkUnitBase*)window, window->RepairAllButton)) Finish("修理按钮不可用。");
+                if (!Press((AtkUnitBase*)window, window->RepairAllButton)) RecheckCategory(now, "等待修理按钮就绪。");
                 return;
             }
             Finish("身上和兵装库中的装备均已检查，无需继续修理。");
@@ -397,7 +411,11 @@ internal sealed unsafe class AutoRepair : IDisposable
             stable = now + 400;
             return;
         }
-        if (now > deadline) { Finish("未收到完整的修理结果，未重复付款。"); return; }
+        if (now > deadline)
+        {
+            if (phase == Phase.Receipt) { status = "正在核对已提交的修理结果。"; return; }
+            if (yes == null) { RecheckCategory(now, "未收到报价，重新核对当前装备。"); return; }
+        }
         if (phase != Phase.Prompt || !Ready(yes)) return;
         var prompt = (AddonSelectYesno*)yes;
         if (!Outstanding(agent->NpcRepairCallback != null, agent->IsSelfRepairOpen || agent->UseSelfRepair,
@@ -412,6 +430,10 @@ internal sealed unsafe class AutoRepair : IDisposable
         deadline = now + 12000;
         stable = now + 350;
         status = $"等待修理结果，费用 {amount} 金币。";
-        if (!Press(yes, prompt->YesButton)) Finish("未找到修理确认按钮，未重复提交。");
+        if (!Press(yes, prompt->YesButton))
+        {
+            phase = Phase.Prompt;
+            status = "等待修理确认按钮就绪。";
+        }
     }
 }

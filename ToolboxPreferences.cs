@@ -135,6 +135,8 @@ public sealed class Configuration : IPluginConfiguration
     public bool WorldVisitDiagnostics { get; set; } = true;
     public int FlagFare { get; set => field = value is >= 0 and <= 2 ? value : FlagRoute.FreeOnly; }
     public int FlagMount { get; set => field = value is >= -1 and <= ushort.MaxValue ? value : 0; }
+    public bool FlagAutoMount { get; set; } = true;
+    public bool FlagFlight { get; set; } = true;
     public int ApproachNavigationMode { get; set => field = value is >= 0 and <= 2 ? value : 0; }
     public bool MarketHover { get; set; }
     public bool MarketSplitQuality { get; set; } = true;

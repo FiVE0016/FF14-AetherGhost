@@ -25,6 +25,7 @@ internal sealed unsafe partial class WorldVisitMenu(IGameGui gui, IObjectTable o
 {
     private enum Phase { Idle, Crystal, List, Confirm, Observe, Finished, Failed }
     private Phase phase;
+    private readonly CrystalOpening opening = new();
     private uint homeCrystal, origin, destination;
     private ulong character, instance;
     private string name = "", option = "";
@@ -101,6 +102,13 @@ internal sealed unsafe partial class WorldVisitMenu(IGameGui gui, IObjectTable o
             position = target.Position;
             return true;
         }
+        return TryHubPoint(hub, out position);
+    }
+
+    // Cross-zone approach may use the verified Level row, never a marker
+    // height. The live object in the selected territory is still mandatory.
+    internal bool TryHubPoint(uint hub, out Vector3 position)
+    {
         hubPositions ??= HubPositions(data.GetExcelSheet<Level>());
         return hubPositions.TryGetValue(hub, out position);
     }
@@ -137,9 +145,9 @@ internal sealed unsafe partial class WorldVisitMenu(IGameGui gui, IObjectTable o
         flags[ConditionFlag.WatchingCutscene78] || flags[ConditionFlag.OccupiedInCutSceneEvent] ||
         gui.GameUiHidden || objects.LocalPlayer is not { IsDead: false, IsCasting: false };
 
-    private AtkUnitBase* Visible(string title)
+    private AtkUnitBase* Visible(string title, int index = 1)
     {
-        var unit = gui.GetAddonByName(title);
+        var unit = gui.GetAddonByName(title, index);
         return unit.IsNull || !unit.IsVisible || unit.Name != title ? null : (AtkUnitBase*)unit.Address;
     }
     private static bool Ready(AtkUnitBase* unit) => unit != null && unit->IsReady && unit->RootNode != null &&
@@ -147,20 +155,27 @@ internal sealed unsafe partial class WorldVisitMenu(IGameGui gui, IObjectTable o
     private bool Other => Visible("Talk") != null || Visible("SelectOk") != null ||
         Visible("SelectIconString") != null || Visible("Request") != null || Visible("ContentsFinderConfirm") != null;
 
-    internal bool Begin(uint hub, uint target, long now)
+    internal bool Begin(uint hub, uint target, long now, CrystalPage page = CrystalPage.None)
     {
         if (phase is Phase.Crystal or Phase.List or Phase.Confirm or Phase.Observe) return false;
         Reset();
-        if (Unsafe || flags[ConditionFlag.Occupied] || flags[ConditionFlag.OccupiedInEvent] ||
-            flags[ConditionFlag.OccupiedInQuestEvent] || player.ContentId == 0 || player.CurrentWorld.RowId == 0 ||
+        var reuse = page is CrystalPage.Root or CrystalPage.WorldList or CrystalPage.Daily;
+        if (Unsafe || !reuse && (flags[ConditionFlag.Occupied] || flags[ConditionFlag.OccupiedInEvent] ||
+            flags[ConditionFlag.OccupiedInQuestEvent]) || player.ContentId == 0 || player.CurrentWorld.RowId == 0 ||
             target == player.CurrentWorld.RowId || target is 0 or > ushort.MaxValue)
             return Refuse("当前角色、目标世界或交互状态不允许跨服。");
         var agent = AgentWorldTravel.Instance();
-        if (agent == null || agent->IsInQueue || Other || Visible("SelectString") != null ||
-            Visible("SelectYesno") != null || Visible("WorldTravelSelect") != null || Visible(DailyList) != null)
+        var parent = Visible("SelectString");
+        var list = Visible("WorldTravelSelect");
+        var daily = Visible(DailyList);
+        if (agent == null || agent->IsInQueue || Other || Visible("SelectYesno") != null ||
+            !reuse && parent != null || page == CrystalPage.Root && !Ready(parent) ||
+            (page == CrystalPage.WorldList ? !Ready(list) : list != null) ||
+            (page == CrystalPage.Daily ? !Ready(daily) : daily != null))
             return Refuse("已有排队或交互窗口，未接管。");
         var crystal = FindHub(hub);
-        if (crystal == null || !InRange(crystal)) return Refuse("未找到指定主城大水晶或尚未进入交互范围。");
+        if (crystal == null || !(reuse ? AtOpenCrystal(crystal) : InRange(crystal)))
+            return Refuse("未找到指定主城大水晶或尚未进入交互范围。");
         if (data.GetExcelSheet<World>().GetRowOrDefault(target) is not { } row || row.DataCenter.RowId == 0)
             return Refuse("所选世界记录无效，未交互。");
         name = row.Name.ToString().Trim();
@@ -174,14 +189,23 @@ internal sealed unsafe partial class WorldVisitMenu(IGameGui gui, IObjectTable o
         origin = player.CurrentWorld.RowId;
         destination = target;
         instance = crystal.GameObjectId;
-        Transition(Phase.Crystal, now, "已请求与主城大水晶交互。");
-        system->InteractWithObject((NativeObject*)crystal.Address, false);
+        opening.Begin(instance, now, reuse);
+        if (reuse)
+        {
+            parentId = parent == null ? 0u : parent->Id;
+            listId = list != null ? list->Id : daily != null ? daily->Id : 0u;
+            Transition(listId == 0 ? Phase.Crystal : Phase.List, now, "沿用已打开的大水晶菜单，核对跨服目标。");
+        }
+        else Transition(Phase.Crystal, now, opening.WaitingFor("跨服大水晶菜单"));
         return true;
     }
 
     private bool Refuse(string reason) { Block(reason); return false; }
     private WorldVisitMenuState Block(string reason)
     {
+#if JOURNAL
+        JourneyJournal.Note("跨服菜单核验失败", phase.ToString(), true);
+#endif
         phase = Phase.Failed;
         Status = reason;
         return WorldVisitMenuState.Blocked;
@@ -189,13 +213,21 @@ internal sealed unsafe partial class WorldVisitMenu(IGameGui gui, IObjectTable o
     private void Transition(Phase to, long now, string reason)
     {
         phase = to;
+#if JOURNAL
+        JourneyJournal.Note("跨服菜单", to switch
+        {
+            Phase.Crystal => "核对大水晶入口", Phase.List => "核实服务器列表",
+            Phase.Confirm => "核对目标与确认框", Phase.Observe => "等待排队或换服",
+            _ => "等待菜单"
+        });
+#endif
         Status = reason;
         since = now;
         next = now + 320;
         candidate = null;
     }
 
-    internal WorldVisitMenuState Poll(long now)
+    internal WorldVisitMenuState Poll(long now, long lastStateError = 0)
     {
         if (phase == Phase.Finished) return WorldVisitMenuState.Complete;
         if (phase == Phase.Observe) return Observe(now);
@@ -208,7 +240,8 @@ internal sealed unsafe partial class WorldVisitMenu(IGameGui gui, IObjectTable o
         }
         if (now < next) return WorldVisitMenuState.Waiting;
         next = now + 130;
-        if (now - since > (phase == Phase.List ? 20000 : 10000)) return Block("跨服菜单等待超时，没有重复提交。");
+        if (now - since > (phase == Phase.List ? 20000 : phase == Phase.Crystal ? 15000 : 10000))
+            return Block(phase == Phase.Crystal ? $"大水晶交互 {opening.Attempts} 次，未确认跨界入口。" : "跨服菜单等待超时，没有重复提交。");
         if (Unsafe || player.ContentId != character || player.CurrentWorld.RowId != origin ||
             FindHub(homeCrystal)?.GameObjectId != instance || Other) return Block("角色、世界、大水晶或交互状态已改变，保留手动操作。");
         var agent = AgentWorldTravel.Instance();
@@ -224,7 +257,16 @@ internal sealed unsafe partial class WorldVisitMenu(IGameGui gui, IObjectTable o
             crystal != null && phase != Phase.Crystal && WindowConflict(parentId, crystal->Id) ||
             list != null && listId != 0 && WindowConflict(listId, list->Id))
             return Block("遇到非预期窗口，未点击。");
-        if (phase == Phase.Crystal && Ready(crystal)) return Open((AddonSelectString*)crystal, now);
+        if (phase == Phase.Crystal)
+        {
+            if (Visible("HousingSelectBlock") != null || Visible("TelepotTown") != null ||
+                Visible("SelectString", 2) != null || parentId != 0 && (crystal == null || crystal->Id != parentId))
+                return Block("大水晶菜单已改变，未继续。");
+            var decision = opening.Poll(now, flags, objects, crystal != null, lastStateError);
+            if (decision == CrystalOpening.Decision.Stop) return Block("跨服大水晶或窗口归属已改变，未接管菜单。");
+            if (decision == CrystalOpening.Decision.Observe && Ready(crystal)) return Open((AddonSelectString*)crystal, now);
+            Status = opening.WaitingFor("跨服大水晶菜单");
+        }
         if (phase == Phase.List)
         {
             Trace = $"父菜单 {crystal != null}，原生列表 {list != null}，就绪 {Ready(list)}，Daily 列表 {daily != null}";
@@ -279,6 +321,9 @@ internal sealed unsafe partial class WorldVisitMenu(IGameGui gui, IObjectTable o
         parentId = dialog->AtkUnitBase.Id;
         Transition(Phase.List, now, "已选择跨界传送，检查实际可访问世界。");
         dialog->AtkUnitBase.FireCallback(1, &entry, true);
+#if JOURNAL
+        JourneyJournal.Note("已选择跨界传送");
+#endif
         return WorldVisitMenuState.Waiting;
     }
 
@@ -381,6 +426,9 @@ internal sealed unsafe partial class WorldVisitMenu(IGameGui gui, IObjectTable o
         args[1] = new() { Type = AtkValueType.Int, Int = index + 2 };
         Transition(Phase.Confirm, now, $"已选中{name}，核对目标编号和确认文本。");
         list->AtkUnitBase.FireCallback(2, args, true);
+#if JOURNAL
+        JourneyJournal.Note("已提交跨服目标");
+#endif
         return WorldVisitMenuState.Waiting;
     }
 
@@ -415,6 +463,9 @@ internal sealed unsafe partial class WorldVisitMenu(IGameGui gui, IObjectTable o
                 continue;
             Transition(Phase.Observe, now, $"已请求前往{name}，等待游戏确认。");
             yes->AtkUnitBase.ReceiveEvent(e->State.EventType, (int)e->Param, e, null);
+#if JOURNAL
+            JourneyJournal.Note("已提交跨服确认");
+#endif
             return WorldVisitMenuState.Submitted;
         }
         return Block("未找到本次确认窗口的有效按钮。");
@@ -422,13 +473,16 @@ internal sealed unsafe partial class WorldVisitMenu(IGameGui gui, IObjectTable o
 
     private WorldVisitMenuState Observe(long now)
     {
-        if (now - since > 1800000) return Block("跨服等待超时，游戏可能仍在处理，请查看原生排队界面。");
+        if (now - since > 1800000) Status = "正在核实跨服排队与实际落点。";
         if (Changing || player.ContentId == 0 || objects.LocalPlayer == null)
             return WorldVisitMenuState.Submitted;
         if (character != player.ContentId) return Block("已切换角色，停止跟踪。");
         if (player.CurrentWorld.RowId == destination && !gui.GameUiHidden)
         {
             phase = Phase.Finished;
+#if JOURNAL
+            JourneyJournal.Note("跨服结果已核实");
+#endif
             Status = $"游戏已确认抵达{name}。";
             return WorldVisitMenuState.Complete;
         }

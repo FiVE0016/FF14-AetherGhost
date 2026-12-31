@@ -30,6 +30,26 @@ internal static class FlagRoute
             : eligible.OrderBy(Distance).ThenBy(x => x.Cost)).ThenBy(x => x.Id).FirstOrDefault();
     }
 
+    // Compare only ordinary crystals whose zone can reach the destination on
+    // foot. Coordinates in different zones cannot be compared for distance.
+    internal static Wayfinder.AetheryteQuote? Relay(IEnumerable<Wayfinder.AetheryteQuote> quotes,
+        uint origin, uint area, Vector2 target, int fare, uint hub, int walk, Func<uint, uint, int> hops)
+    {
+        if (fare is < Fastest or > FreeOnly || area == 0 || origin == 0 || area == origin ||
+            !float.IsFinite(target.LengthSquared()) || walk == -2 || walk >= 0 && fare != Fastest) return null;
+        var options = quotes.Where(q => q.Origin == origin && q.Territory != 0 && q.Territory != origin &&
+                q.Id != 0 && q.SubIndex == 0 && q.EstateId == 0 && (fare != FreeOnly || q.Cost == 0) &&
+                (hub == 0 || q.Id == hub) && float.IsFinite(q.Position.LengthSquared()) &&
+                Wayfinder.AetheryteTravel.HouseKind(q.Id, q.SubIndex, q.Territory) == Wayfinder.Residence.None)
+            .Select(q => (Quote: q, Hops: q.Territory == area ? 0 : hops(q.Territory, area)))
+            .Where(x => x.Hops >= 0 && (walk < 0 || x.Hops < walk));
+        float Distance(Wayfinder.AetheryteQuote q) => q.Territory != area ? 0 :
+            Vector2.DistanceSquared(new(q.Position.X, q.Position.Z), target);
+        return options.OrderBy(x => fare == Cheapest ? x.Quote.Cost : 0).ThenBy(x => x.Hops)
+            .ThenBy(x => Distance(x.Quote)).ThenBy(x => x.Quote.Cost).ThenBy(x => x.Quote.Id)
+            .Select(x => x.Quote).FirstOrDefault();
+    }
+
     internal static int ResolveMount(int mount, bool unlocked) =>
         mount > 0 && !unlocked ? Roulette : mount;
 

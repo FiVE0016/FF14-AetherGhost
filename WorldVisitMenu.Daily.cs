@@ -91,6 +91,9 @@ internal sealed unsafe partial class WorldVisitMenu
         Transition(Phase.Confirm, now, $"已向 Daily 提交{name}，等待确认或直接排队。");
         AtkEventData data = default;
         click->Listener->ReceiveEvent(AtkEventType.ButtonClick, (int)click->Param, click, &data);
+#if JOURNAL
+        JourneyJournal.Note("已向 Daily 提交跨服目标", "等待确认或排队");
+#endif
         return WorldVisitMenuState.Waiting;
     }
 }

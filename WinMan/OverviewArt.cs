@@ -31,7 +31,6 @@ internal sealed class OverviewArt(ITextureProvider provider, IPluginLog log)
     }
 
     internal IDalamudTextureWrap? Welcome => Load("LocalToolkit.Art.Welcome.png");
-    internal IDalamudTextureWrap? Hero => Load("LocalToolkit.Art.Overview.png");
     internal IDalamudTextureWrap? Brand => Load("LocalToolkit.Art.Brand.png");
 
     internal void Symbol(int index, Vector2 center, float size, uint tint)

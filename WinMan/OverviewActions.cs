@@ -23,9 +23,10 @@ internal sealed class OverviewActions(DredgenBridge? dredgen, TargetPriorityModu
 
     internal Item[] Items { get; } =
     [
-        // This is the same session switch as /ltpvp toggle. Leave PvpStartEnabled untouched.
-        new("rotation", "PvP 自动循环", "切换当前场景的循环", 0, null,
-            () => dredgen?.Read("rotation"), v => dredgen?.Set("rotation", v)),
+        // Start only. DREDGEN owns the session and accepts stop from its command handler.
+        new("rotation", "PvP 自动循环", "开启当前场景的循环", 0, null,
+            () => dredgen?.Read("rotation"), v => { if (v) dredgen?.Set("rotation", true); },
+            () => dredgen?.Read("rotation") == true ? "停止请用 /dredgen stop" : null),
         new("radar", "PvP 雷达", "射程、描边与提示音", 1, null,
             () => dredgen?.Read("radar"), v => dredgen?.Set("radar", v),
             () => dredgen?.Read("hud") == false ? "需另开战术浮层" :

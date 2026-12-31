@@ -227,9 +227,8 @@ internal sealed partial class WindowManagerModule
     {
         if (overlap != null)
         {
-            var active = !loggingOut && open && page == ToolPage.Plugins && !favorites && string.IsNullOrWhiteSpace(search)
-                && centerLastDraw != 0 && Environment.TickCount64 - centerLastDraw < 750;
-            var watching = active && centerTab == CenterTab.Health && !showCompatibility && review == null;
+            var watching = !loggingOut && WatchingOverlaps;
+            if (!watching) confirmPlugin = null;
             overlap.Tick(watching, loggingOut, ChangeBlock);
         }
         if (centerJob is { IsCompleted: true } job)

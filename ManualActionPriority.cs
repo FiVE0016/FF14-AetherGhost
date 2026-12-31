@@ -40,6 +40,17 @@ internal sealed unsafe partial class ManualActionPriority : IDisposable
     private long lastServerLog;
     private long lastLocalLog, lastInputAt;
     private uint lastInputAction;
+#if JOURNAL
+    // Keep distinct actions from the same frame. Never store a target, key
+    // or character identifier. Format on Update, outside the native calls.
+    private readonly Queue<(string? Owner,ActionType Type,uint Id)> journalActions=new(32);
+    private void JournalAction(string? owner,ActionType type,uint action)
+    {
+        if(!JourneyJournal.Active || !JourneyJournal.Enabled) return;
+        if(journalActions.Count==32) journalActions.Dequeue();
+        journalActions.Enqueue((owner,type,action));
+    }
+#endif
 
     internal ManualActionPriority(IDalamudPluginInterface pi, IGameInteropProvider interop, IFramework framework,
         IClientState client, ICondition flags, IObjectTable objects, IDataManager data, IPluginLog log,
@@ -82,6 +93,7 @@ internal sealed unsafe partial class ManualActionPriority : IDisposable
     internal string DiagnosticStatus => diagnostics.Status;
     private bool Local => !disposed && framework.IsInFrameworkUpdateThread && client.IsLoggedIn && !client.IsPvP;
     internal VisitInputStamp VisitInputs { get; private set; }
+    internal long LastStateError { get; private set; }
     internal bool InsideSlot => inSlot && Local;
     internal bool Holding => prefs.Current.ManualActionPriority && Local &&
         (inSlot || window.Held(Environment.TickCount64) || raising());
@@ -109,13 +121,17 @@ internal sealed unsafe partial class ManualActionPriority : IDisposable
         ObserveManual(id, 0, source);
     }
 
-    internal void ObserveManual(uint spell, ulong target, string source, VisitInputSource visitSource = VisitInputSource.Manual)
+    internal void ObserveManual(uint spell, ulong target, string source, VisitInputSource visitSource = VisitInputSource.Manual,
+        ActionType kind = ActionType.Action)
     {
         if (!Local) return;
+#if JOURNAL
+        JournalAction(null,kind,spell);
+#endif
         Record(source, spell, target, "手动输入");
         if (!prefs.Current.ManualActionPriority) return;
         var now = Environment.TickCount64;
-        VisitInputs = VisitInputs.Next(spell, visitSource);
+        VisitInputs = VisitInputs.Next(spell, visitSource,(uint)kind);
         if (now - lastInputAt > 25 || lastInputAction != spell) inputs++;
         lastInputAt = now;
         lastInputAction = spell;
@@ -135,6 +151,7 @@ internal sealed unsafe partial class ManualActionPriority : IDisposable
     // down its normal native path instead of letting it replace a player's entry.
     internal bool? QueueDecision(uint spell, ulong target, RaiseManualQueue queue)
     {
+        if (PluginActionScope.Match((uint)ActionType.Action,spell)!=null) return null;
         // BMR consumes a queued request and returns false to its caller. Keep
         // verified automatic stances on the native path, in either hook order.
         if (DailyStance(spell))
@@ -216,7 +233,17 @@ internal sealed unsafe partial class ManualActionPriority : IDisposable
     internal bool ShouldSkipInput(ActionType type, uint action, ulong target, ActionManager.UseActionMode mode, out bool opened)
     {
         opened = false;
-        if (!Local || type is not (ActionType.Action or ActionType.GeneralAction or ActionType.Item)) return false;
+        if (!Local) return false;
+        if(mode==ActionManager.UseActionMode.None && PluginActionScope.Match((uint)type,action) is {} sender)
+        {
+#if JOURNAL
+            JournalAction(sender,type,action);
+#endif
+            // This is the exact synchronous call, not a player hotbar press.
+            // Do not alter the native result, manual hold or transfer stamp.
+            return false;
+        }
+        if (type is not (ActionType.Action or ActionType.GeneralAction or ActionType.Item)) return false;
         try
         {
             if (inSlot) return false;
@@ -225,8 +252,17 @@ internal sealed unsafe partial class ManualActionPriority : IDisposable
                 Record("游戏队列", action, target, "队列回放");
                 return false;
             }
-            if (RaiseWrath.InRotation) return Yield();
+            if (RaiseWrath.InRotation)
+            {
+#if JOURNAL
+                JournalAction("WrathCombo",type,action);
+#endif
+                return Yield();
+            }
             var known = MovementCast.AutomaticSource.Inspect(pi, out var programmatic, out _);
+#if JOURNAL
+            if (known != null) JournalAction(known,type,action);
+#endif
             if (known != null) return Yield();
             if (programmatic || mode is not (ActionManager.UseActionMode.None or ActionManager.UseActionMode.Macro))
             {
@@ -235,7 +271,7 @@ internal sealed unsafe partial class ManualActionPriority : IDisposable
             }
             ObserveManual(action, target, mode == ActionManager.UseActionMode.Macro ? "宏" : "原生输入候选",
                 mode == ActionManager.UseActionMode.None && type == ActionType.Action
-                    ? VisitInputSource.NativeSpell : VisitInputSource.Manual);
+                    ? VisitInputSource.NativeSpell : VisitInputSource.Manual,type);
             opened = inSlot = true;
         }
         catch (Exception error) { Warn(error); }
@@ -270,6 +306,15 @@ internal sealed unsafe partial class ManualActionPriority : IDisposable
             var active = me != null && prefs.Current.ManualActionPriority;
             Boss.Tick(active);
             var now = Environment.TickCount64;
+#if JOURNAL
+            while(journalActions.TryDequeue(out var sample))
+            {
+                if(!local || !JourneyJournal.Active || !JourneyJournal.Enabled) continue;
+                var detail=sample.Id==0?"动作编号未提供":$"{sample.Type} #{sample.Id}";
+                JourneyJournal.Note(sample.Owner==null?"动作输入候选":"自动动作请求",detail,
+                    source:sample.Owner??"来源未明");
+            }
+#endif
             if (me != null && prefs.Current.ManualActionDiagnostics) rejections.Refresh(now);
             else rejections.Dispose();
             if (!active || me == null || me.IsDead || player != me.EntityId || job != me.ClassJob.RowId ||
@@ -300,6 +345,7 @@ internal sealed unsafe partial class ManualActionPriority : IDisposable
 
     private void Message(ILogMessage message)
     {
+        if (message.LogMessageId == 579 && Local) LastStateError = Environment.TickCount64;
         if (!disposed && message.LogMessageId is 563 or 579 && Local && prefs.Current.ManualActionDiagnostics &&
             Environment.TickCount64 - lastLocalLog >= 1500)
         {

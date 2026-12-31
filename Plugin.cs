@@ -4,11 +4,15 @@ using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using LocalToolkit.MovementCast;
 using LocalToolkit.WinMan;
+using ConditionFlag = Dalamud.Game.ClientState.Conditions.ConditionFlag;
 
 namespace LocalToolkit;
 
 public sealed partial class Plugin : IDisposable
 {
+#if JOURNAL
+    private Action? detachJournal;
+#endif
     private readonly MemoryMonitor? memory;
     private readonly ICommandManager commands;
     private readonly DailyStartup daily;
@@ -413,7 +417,15 @@ public sealed partial class Plugin : IDisposable
                 preferences: preferences, dredgen: bridge, textures: textures, navigation: navigation,
                 overviewStatus: new OverviewStatus(pi, clientState, objects, condition, data),
                 overviewActions: new OverviewActions(bridge, targetPriority, autoPotion, cliffGuard, playerUtility),
-                gamepad: gamepad);
+                gamepad: gamepad)
+            {
+                StopPending = () =>
+                {
+                    autoGearset?.CancelPending();
+                    autoRepair?.CancelPending();
+                    if (combatApproach?.Busy == true) combatApproach.CancelByUser();
+                }
+            };
             log.Information("[插件速启] 已接入卫月主界面与设置入口，显示插件名称 {Names}。", preferences.Current.LauncherShowNames);
         }
         catch (Exception ex)
@@ -423,6 +435,64 @@ public sealed partial class Plugin : IDisposable
         }
 
         memory = MemoryMonitor.Attach(this, preferences, framework, log, ReadMemoryCaches);
+#if JOURNAL
+        JourneyJournal.Attach("LocalToolkit",()=>pi.GetPluginConfigDirectory());
+        long nextJournal=0;
+        JumpEvidence jumpEvidence=default;
+        bool jumping=false;
+        int jumpPresses=0;
+        void RecordTools(IFramework _)
+        {
+            JourneyJournal.Pulse();
+            if(!JourneyJournal.Active || !JourneyJournal.Enabled)
+            {
+                jumpEvidence=default;
+                jumping=false;
+                jumpPresses=0;
+                return;
+            }
+            try
+            {
+                if(!clientState.IsLoggedIn || clientState.IsPvP) { jumpEvidence.Block(); jumping=false; return; }
+                bool changing=condition[ConditionFlag.BetweenAreas] || condition[ConditionFlag.BetweenAreas51];
+                if(changing) { jumpEvidence.Block(); jumping=false; }
+                else
+                {
+                    var press=QuickWorldVisit.JumpPress(gamepad,ref jumpEvidence);
+                    if(press==JumpEvidence.Result.Confirmed)
+                        JourneyJournal.Note("跳跃输入",$"已确认，第 {++jumpPresses} 次",source:"玩家输入");
+                    else if(press==JumpEvidence.Result.GameOnly)
+                        JourneyJournal.Note("跳跃输入","仅游戏信号，未核实设备按下",source:"来源未明");
+                    bool observed=condition[ConditionFlag.Jumping] || condition[ConditionFlag.Jumping61];
+                    if(observed!=jumping)
+                    {
+                        jumping=observed;
+                        JourneyJournal.Note(observed?"游戏进入跳跃状态":"游戏结束跳跃状态",source:"来源未明");
+                    }
+                }
+                if(Environment.TickCount64<nextJournal) return;
+                nextJournal=Environment.TickCount64+200;
+                if(objects.LocalPlayer is { } me)
+                {
+                    string state=changing?"区域切换":condition[ConditionFlag.Diving]?"潜水":
+                        condition[ConditionFlag.Swimming]?"游泳":condition[ConditionFlag.InFlight]?"飞行":
+                        condition[ConditionFlag.InCombat]?"战斗中":condition[ConditionFlag.OccupiedInEvent]?"交互中":
+                        condition[ConditionFlag.Casting]?"读条中":condition[ConditionFlag.Mounted]?"骑乘":"地面";
+                    if(jumping) state=state=="地面"?"跳跃":state+"，跳跃";
+                    JourneyJournal.Frame(clientState.TerritoryType,me.Position,state,
+                        source:QuickWorldVisit.MovementSource());
+                }
+            }
+            catch { /* Optional observation only. */ }
+        }
+        pi.UiBuilder.Draw+=QuickWorldVisit.CaptureJournalUi;
+        framework.Update+=RecordTools;
+        detachJournal=()=>
+        {
+            framework.Update-=RecordTools;
+            pi.UiBuilder.Draw-=QuickWorldVisit.CaptureJournalUi;
+        };
+#endif
         log.Information("LocalToolkit {Version} 已加载。", typeof(Plugin).Assembly.GetName().Version?.ToString() ?? "未知");
     }
 
@@ -441,6 +511,11 @@ public sealed partial class Plugin : IDisposable
 
     public void Dispose()
     {
+#if JOURNAL
+        detachJournal?.Invoke();
+        detachJournal=null;
+        JourneyJournal.Close();
+#endif
         try { DisposeComponents(); }
         finally { ReloadBridge.Detach(); }
     }

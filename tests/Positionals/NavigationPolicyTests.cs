@@ -9,6 +9,7 @@ internal static class NavigationPolicyTests
 {
     internal static void Run(Assembly toolkit, Action<bool, string> check)
     {
+        SparrowNavigationTests.Run(toolkit, check);
         NavigationStatus idle = new(Idle, CanRoute: true), readOnly = new(Idle), query = new(Calculating, CanRoute: true);
         NavigationStatus mine = new(Moving, CanRoute: true, Own: true), legacy = new(Moving, CanRoute: true);
         var all = new NavigationSnapshot(idle, idle, readOnly);
@@ -16,16 +17,29 @@ internal static class NavigationPolicyTests
               all.Select(VnavOnly) == Vnav, "preferred and explicit providers");
         check(!all.CanSubmit(Navex) && !all.CanSubmit(None), "observation cannot command movement");
         var ready = all with { Navex = idle };
+        var four = ready with { Sparrow = idle };
+        check(four.Select(PreferRealm) == Sparrow && four.SelectFor(NavigationScene.Combat) == Sparrow &&
+            four.LocalTravel(600, true) == Sparrow && four.Select(RealmOnly) == Realm && four.Select(VnavOnly) == Vnav,
+            "SPARROW 优先，保留原显式选择");
+        check(four.SelectFor(NavigationScene.Local, excludeSparrow: true) == Navex &&
+            four.SelectFor(NavigationScene.LongWalk, excludeSparrow: true) == Realm &&
+            four.SelectFor(NavigationScene.Combat, excludeNavex: true, excludeSparrow: true) == Vnav,
+            "SPARROW 不可用时按原顺序尝试，不重复使用已排除的提供方");
+        check((four with { Sparrow = query }).CanContinue(Sparrow, true, false) &&
+              (four with { Sparrow = mine }).CanContinue(Sparrow, false, true) &&
+              !(four with { Sparrow = mine }).CanContinue(Sparrow, false, false) &&
+              !(four with { Sparrow = mine, Vnav = query }).CanContinue(Sparrow, false, true),
+            "SPARROW 接近只有在本次路线独占时才能继续");
         check(ready.LocalTravel(49.99f, true) == Navex && ready.LocalTravel(50, true) == Realm &&
             ready.LocalTravel(125, false) == Navex && ready.LocalTravel(37, true, true) == Realm &&
             ready.SelectFor(NavigationScene.Combat) == Navex, "按路段和实际交通接口切换");
         check(ready.SelectFor(NavigationScene.LongWalk, VnavOnly) == Vnav &&
             ready.SelectFor(NavigationScene.Combat, RealmOnly) == Realm &&
             ready.SelectFor(NavigationScene.LongWalk, excludeRealm: true) == Navex, "手选与失败引擎排除");
-        foreach (var engine in new[] { Navex, Vnav, Realm })
+        foreach (var engine in new[] { Navex, Vnav, Realm, Sparrow })
         {
             var one = new NavigationSnapshot(engine == Realm ? idle : default, engine == Vnav ? idle : default,
-                engine == Navex ? idle : default);
+                engine == Navex ? idle : default, engine == Sparrow ? idle : default);
             check(one.LocalTravel(2, engine == Realm) == engine && one.LocalTravel(600, engine == Realm) == engine &&
                 one.SelectFor(NavigationScene.Combat) == engine, "仅装一个引擎可短途、长途和战斗接近");
             check(one.SelectFor(NavigationScene.Direct) == (engine == Vnav ? Vnav : None) &&
@@ -55,7 +69,8 @@ internal static class NavigationPolicyTests
         }
         foreach (var reserved in new[] { mine, query, new NavigationStatus(Moving), new(Paused), new(Unknown) })
         {
-            foreach (var occupied in new[] { all with { Realm = reserved }, all with { Vnav = reserved }, all with { Navex = reserved } })
+            foreach (var occupied in new[] { all with { Realm = reserved }, all with { Vnav = reserved },
+                all with { Navex = reserved }, all with { Sparrow = reserved } })
             {
                 check(occupied.Yield && !occupied.CanSubmit(Realm) && !occupied.CanSubmit(Vnav) &&
                     occupied.Select(PreferRealm) == None && occupied.Select(RealmOnly) == None &&

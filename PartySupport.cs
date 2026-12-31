@@ -173,7 +173,7 @@ internal sealed unsafe partial class PartySupport(ToolboxPreferences preferences
                 submitting = true;
                 try
                 {
-                    if (!manager->UseAction(ActionType.Action, spell, id)) return false;
+                    if (!OwnedGameAction.Submit(manager, ActionType.Action, spell, id)) return false;
                     log.Debug("[队友支援] 已请求技能 {Action}。", spell);
                     return true;
                 }

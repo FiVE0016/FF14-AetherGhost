@@ -51,6 +51,9 @@ internal sealed unsafe partial class QuickWorldVisit
         deskVisit = new(desk, script);
         deadline = now + 45_000;
         Stage($"已到达{destinationRoom.Name}前台，等待站稳后办理入住。");
+#if JOURNAL
+        JourneyJournal.Note("抵达旅馆前台");
+#endif
     }
 
     private AtkUnitBase* Window(string name)
@@ -140,6 +143,9 @@ internal sealed unsafe partial class QuickWorldVisit
             visit.Sent = now;
             visit.Attempts++;
             Stage($"正在与{destinationRoom.Name}前台交互，第 {visit.Attempts} 次。");
+#if JOURNAL
+            JourneyJournal.Note("旅馆前台交互", $"第 {visit.Attempts} 次");
+#endif
             system->InteractWithObject((NativeObject*)keeper.Address, false);
             return;
         }
@@ -209,6 +215,9 @@ internal sealed unsafe partial class QuickWorldVisit
         if (labels[index] == visit.Script.Entry) visit.Entry = true;
         else visit.Topic = true;
         Stage(visit.Entry ? $"已选择「{visit.Script.Entry}」，等待实际进入客房。" : "已选择旅馆前台的对话入口。");
+#if JOURNAL
+        JourneyJournal.Note("前台菜单已选择", visit.Entry ? "办理入住" : "进入对话");
+#endif
         AtkValue value = new() { Type = AtkValueType.Int, Int = index };
         (icon != null ? icon : text)->FireCallback(1, &value, true);
     }
@@ -221,6 +230,9 @@ internal sealed unsafe partial class QuickWorldVisit
         var prompt = NodeText(dialog->PromptText);
         if (!visit.Script.Confirms(prompt, visit.Entry, bound) || !visit.Ready("Confirm:" + prompt, now)) return;
         visit.Confirmed = true;
+#if JOURNAL
+        JourneyJournal.Note("旅馆入住确认通过", "请求进入");
+#endif
         Stage("已核实本次入住确认，等待换区。");
         AtkValue yes = new() { Type = AtkValueType.Int, Int = 0 };
         dialog->AtkUnitBase.FireCallback(1, &yes, true);

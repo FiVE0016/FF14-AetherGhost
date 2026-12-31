@@ -172,7 +172,7 @@ internal sealed unsafe partial class CliffGuardModule
             live.Tile != route.Tile) return;
         nextJumpTry = now + 1450;
         // CN GeneralAction 2 is the ordinary jump. Same call as BMR HintExecutor.
-        var accepted = manager->UseAction(ActionType.GeneralAction, 2, 0xE0000000);
+        var accepted = OwnedGameAction.Submit(manager, ActionType.GeneralAction, 2, 0xE0000000);
         if (accepted)
         {
             activeJump = live;

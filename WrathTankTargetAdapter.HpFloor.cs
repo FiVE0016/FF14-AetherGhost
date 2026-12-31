@@ -175,7 +175,7 @@ internal sealed partial class WrathTankTargetAdapter
             provoking = id;
             try
             {
-                if (!manager->UseAction(ActionType.Action, Provoke, id)) return false;
+                if (!OwnedGameAction.Submit(manager, ActionType.Action, Provoke, id)) return false;
                 log.Information("[锁血目标] 非坦队友持续持有仇恨，已请求挑衅。");
                 lostThreat = default;
                 return true;

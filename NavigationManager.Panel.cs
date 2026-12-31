@@ -4,7 +4,7 @@ namespace LocalToolkit;
 
 internal sealed partial class NavigationManager
 {
-    private static readonly string[] Modes = ["自动 · Navex → vnavmesh → MTR", "仅 MappingTheRealm", "仅 vnavmesh"];
+    private static readonly string[] Modes = ["自动 · 优先 SPARROW", "仅 MappingTheRealm", "仅 vnavmesh"];
     private string? saveError;
 
     private static string Describe(NavigationStatus value)
@@ -28,21 +28,18 @@ internal sealed partial class NavigationManager
     {
         Volatile.Write(ref panelUntil, Environment.TickCount64 + 600);
         var snapshot = Snapshot;
+        Row("探路者", snapshot.Pathfinder);
+        Row("SPARROW", snapshot.Sparrow);
         Row("Navex", snapshot.Navex);
         Row("vnavmesh", snapshot.Vnav);
         Row("MappingTheRealm", snapshot.Realm);
 
         ImGui.Separator();
-        ImGui.TextWrapped($"旗标和跨服大水晶 · 短途优先 Navex，其次 vnavmesh。{NavigationPolicy.LongDistance} 米起优先 MTR，只有一个引擎时用它走可达路段。");
+        ImGui.TextWrapped("旗标、跨服与住宅优先使用探路者。行程失败后改用 SPARROW 和游戏交通。战斗接近使用可核对路径的引擎。");
         if (Flag is { } flag)
         {
             flag.DrawSettings();
-            if (ImGui.Button(flag.Busy ? "停止前往###AGFlag" : "前往旗标###AGFlag")) flag.Toggle();
-            ImGui.SameLine();
-            ImGui.TextDisabled("(?)");
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("先在地图插旗。面板、热键栏和 /agflag 共用上面的坐骑及费用策略。\n再次点击或手动移动可停止后续行程，已确认的费用不会退回。\n在「快捷键与热键栏」可拖出同一按钮。");
-            ImGui.TextWrapped(flag.Status);
+            flag.DrawToggle();
         }
         else ImGui.TextDisabled("前往旗标暂不可用。");
         ImGui.Separator();
@@ -79,7 +76,8 @@ internal sealed partial class NavigationManager
             snapshot.Yield ? "其他导航占用、暂停或状态未知，工具箱暂不发起移动。" :
             snapshot.SelectFor(NavigationScene.Combat, Mode) switch
             {
-                NavigationEngine.Navex => "自动接近首选 Navex。",
+                NavigationEngine.Sparrow => "自动接近首选 SPARROW。",
+                NavigationEngine.Navex => "自动接近可使用 Navex。",
                 NavigationEngine.Realm => "自动接近可使用 MappingTheRealm。",
                 NavigationEngine.Vnav when Mode == NavigationMode.PreferRealm => "Navex 暂不可用，本次可回退到 vnavmesh。",
                 NavigationEngine.Vnav => "自动接近仅使用 vnavmesh。",

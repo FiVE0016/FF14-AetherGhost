@@ -96,6 +96,10 @@ foreach (var pair in new[] { (Id: 1192u, Name: "水晶塔"), (Id: 1180u, Name: "
     Check(!Allows(0, party), "无目标编号不确认");
 }
 var catalog = WorldVisitCatalog.Build(worlds);
+HousingTests.Run(game, catalog, Check);
+TravelReplay.Run(Check);
+RecoveryTests.Run(Check);
+if (args.Length > 1) TravelReplay.Logs(args.Skip(1), Check);
 foreach (var (group, count, example) in new[] { ("陆行鸟", 8, "拉诺西亚"), ("莫古力", 8, "白银乡"),
     ("猫小胖", 7, "海猫茶屋"), ("豆豆柴", 6, "水晶塔") })
     Check(catalog.Count(w => w.District == group) == count && catalog.Single(w => w.Name == example).District == group,

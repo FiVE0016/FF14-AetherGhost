@@ -6,12 +6,22 @@ namespace LocalToolkit.WinMan;
 
 internal sealed partial class WindowManagerModule
 {
-    private void DrawStatusPanels(float width)
+    private bool expandEvents;
+
+    private void DrawStatusPanels()
     {
+        ImGui.TextUnformatted("插件联动");
+        ToolboxHelp.Inline(MaintenanceHelpTopics.Activity);
+        var state = Player;
+        static string Flag(bool loaded) => loaded ? "已加载" : "未加载";
+        ImGui.TextWrapped(state.PluginsKnown
+            ? $"BossMod {Flag(state.BossMod)}    BMR {Flag(state.Reborn)}    WrathCombo {Flag(state.WrathCombo)}"
+            : "暂时无法确认插件加载状态。");
+        var width = Math.Max(1, ImGui.GetContentRegionAvail().X);
         var gap = ImGui.GetStyle().ItemSpacing.X;
         var split = width >= Em * 48;
         var w = split ? (width - gap) * .5f : width;
-        var height = Em * 11.5f;
+        var height = Em * 14.05f;
         if (PanelHeading("统一寻路", 5, "设置", new Vector2(w, height), out var p))
             GoToTopic(ToolboxHelp.Navigation);
         DrawEngines(p, w);
@@ -73,7 +83,7 @@ internal sealed partial class WindowManagerModule
         var compass = width >= 25.5f * f;
         if (compass)
         {
-            var center = p + new Vector2(4.06f, 7.24f) * f;
+            var center = p + new Vector2(4.06f, 8.52f) * f;
             var draw = ImGui.GetWindowDrawList();
             draw.AddCircle(center, f * 2.94f, Edge);
             draw.AddCircle(center, f * 3.15f, Line);
@@ -100,13 +110,15 @@ internal sealed partial class WindowManagerModule
             Label(new(roleX, start.Y), modeLabel, modeLabel == "首选" ? Ice : Muted, f * 3.3f);
             ImGui.GetWindowDrawList().AddCircleFilled(new(statusX - .51f * f, start.Y), f * .16f, tint);
             Label(new(statusX, start.Y), state, Text, 3.5f * f);
-            if (row != 2)
+            if (row != 3)
                 ImGui.GetWindowDrawList().AddLine(start + new Vector2(0, 1.23f * f), new(p.X + width - f, start.Y + f * 1.23f), Line);
             if (ImGui.IsItemHovered() && Math.Abs(ImGui.GetMousePos().Y - start.Y) < f * 1.17f)
                 ImGui.SetTooltip($"{label}   {state}   {entry.Detail}\n点击打开统一寻路管理");
         }
-        Row(0, "Navex", mode == NavigationMode.PreferRealm ? "首选" : "监测", s.Navex);
-        Row(1, "vnavmesh", mode switch { NavigationMode.VnavOnly => "仅用", NavigationMode.RealmOnly => "监测", _ => "回退" }, s.Vnav);
-        Row(2, "MappingTheRealm", mode switch { NavigationMode.VnavOnly => "监测", NavigationMode.RealmOnly => "仅用", _ => "兜底" }, s.Realm);
+        Row(0, "SPARROW", mode == NavigationMode.PreferRealm ? "首选" : "监测", s.Sparrow);
+        Row(1, "Navex", mode == NavigationMode.PreferRealm ? "回退" : "监测", s.Navex);
+        Row(2, "vnavmesh", mode switch { NavigationMode.VnavOnly => "仅用", NavigationMode.RealmOnly => "监测", _ => "回退" }, s.Vnav);
+        Row(3, width < 25.5f * f ? "MTR" : "MappingTheRealm",
+            mode switch { NavigationMode.VnavOnly => "监测", NavigationMode.RealmOnly => "仅用", _ => "长距" }, s.Realm);
     }
 }

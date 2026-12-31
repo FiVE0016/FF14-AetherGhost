@@ -75,9 +75,7 @@ internal sealed partial class WindowManagerModule
         welcomePending = open && preferences?.Current.ShowWelcome == true;
         installerIcons = new InstallerIconRepair(pi, log);
         maintenance = createMaintenance?.Invoke(installerIcons) ?? new();
-        maintenance.Add("内存诊断", () => MaintenancePanel.DrawMemoryDiagnostics(preferences));
-        maintenance.Add("窗口诊断", DrawWindowDiagnostics,
-            visible: () => error == null && manager is { Ready: true, Error: null });
+        RegisterDiagnostics();
         try { manager = new DockManager(pi, config, Save, log, interop)
             {
                 IsUnloading = () => framework.IsFrameworkUnloading, Transparency = () => CurrentTransparency, Appearance = BeginUiAppearance,
@@ -137,14 +135,22 @@ internal sealed partial class WindowManagerModule
         else manager?.RevealWindow("DREDGEN  /  THE WOLVES' DEN###Dredgen.Settings");
     }
 
+    internal Action? StopPending { get; init; }
+
     private void OnCommand(string command, string arguments)
     {
         var argument = arguments.Trim().ToLowerInvariant();
+        if (argument == "stop")
+        {
+            if (navigation?.WorldVisit is { } world) world.StopTravel();
+            else navigation?.Flag?.Stop();
+            StopPending?.Invoke();
+            return;
+        }
         if (argument == "search" || argument.StartsWith("search ", StringComparison.Ordinal))
         {
             alternateSearch = !alternateSearch;
             search = arguments.Trim()[6..].Trim();
-            favorites = false;
             destination = null;
             focusSearch = true;
             Show();
@@ -162,9 +168,9 @@ internal sealed partial class WindowManagerModule
             Show();
             return;
         }
-        if (argument is "world" or "travel")
+        if (argument is "world" or "travel" or "house")
         {
-            navigation?.WorldVisit?.OpenTravelPage(argument == "world");
+            navigation?.WorldVisit?.OpenTravelPage(argument == "world", argument == "house");
             GoToTopic(ToolboxHelp.WorldVisit);
             Show();
             return;

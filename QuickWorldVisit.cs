@@ -16,7 +16,7 @@ internal sealed partial class NavigationManager
     internal QuickWorldVisit? WorldVisit { get; set; }
     internal Assembly? VisitProvider => realmConflict ? null : realmPlugin;
     internal string? VisitNotice(bool panel = false) => panel
-        ? PluginNotice.PanelMissing(pi, PluginNeed.Realm) : PluginNotice.Missing(pi, PluginNeed.Realm);
+        ? PluginNotice.PanelMissing(pi, PluginNeed.Travel) : PluginNotice.Missing(pi, PluginNeed.Travel);
 }
 
 internal sealed partial class QuickWorldVisit : IDisposable
@@ -51,14 +51,17 @@ internal sealed partial class QuickWorldVisit : IDisposable
     private bool mayTeleport;
     private long stopDeadline;
     private GroundLeg? ground;
+    private SparrowTravel.Journey? sparrow;
     private readonly Wayfinder.AetheryteTravel crystals;
     private Wayfinder.AetheryteQuote? transfer;
     private Assembly? provider;
     private long next, deadline, stable, requested;
     private VisitInputStamp visitInputs;
+    private NativeTeleportReceipt nativeTeleport;
     private string lastTrace = "";
     private string status = "";
     internal bool Active => target.Id != 0 || journey != Trip.None;
+    private readonly TravelRecovery recovery = new();
     internal bool Registered => registered;
 
     internal QuickWorldVisit(IDalamudPluginInterface pi, NavigationManager navigation, IFramework framework,
@@ -83,6 +86,8 @@ internal sealed partial class QuickWorldVisit : IDisposable
         this.log = log;
         worlds = WorldVisitCatalog.Build(data.GetExcelSheet<World>());
         menu = new(gui, objects, player, client, flags, data, evaluator, worlds.Select(w => w.Name).ToHashSet(StringComparer.Ordinal));
+        wardMenu = new(gui, objects, player, client, flags, data, evaluator);
+        housingNetwork = new(gui, objects, player, client, flags, data);
         path = pi.GetIpcSubscriber<uint, uint, float, Dictionary<string, object>, Task>("MappingTheRealm.PathToInteractableById");
         mine = pi.GetIpcSubscriber<bool>("MappingTheRealm.IsPathingForCaller");
         stop = pi.GetIpcSubscriber<Task>("MappingTheRealm.StopAsync");
@@ -91,13 +96,14 @@ internal sealed partial class QuickWorldVisit : IDisposable
         pathGate = new(path);
         mineGate = new(mine);
         stopGate = new(stop);
+        pathfinder = new(pi);
         registered = commands.AddHandler(Command, new CommandInfo(Handle)
         {
             AllowedInMacros = true, HelpMessage = "打开轨道转移的跨服页。输入服务器全名、home 回原服、stop 停止。"
         });
         travelRegistered = commands.AddHandler(TravelCommand, new CommandInfo(HandleTravel)
         {
-            AllowedInMacros = true, HelpMessage = "轨道转移。inn 回旅馆，tp 水晶名或编号，world 服务器名，home 回原服，flag 前往旗标，stop 停止。"
+            AllowedInMacros = true, HelpMessage = "轨道转移。house 服务器 主城 区号 房号，inn 回旅馆，tp 水晶名或编号，world 服务器名，home 回原服，flag 前往旗标，stop 停止。"
         });
         framework.Update += Tick;
         if (prefs.Current.WorldVisitDiagnostics)
@@ -109,15 +115,30 @@ internal sealed partial class QuickWorldVisit : IDisposable
         if (disposed) return;
         var value = text.Trim();
         if (value.Length == 0) { page = Page.World; commands.ProcessCommand("/windowfix world"); return; }
-        if (value.Equals("stop", StringComparison.OrdinalIgnoreCase) || value == "停止") { Cancel(); return; }
+        if (value.Equals("stop", StringComparison.OrdinalIgnoreCase)) { Cancel(); return; }
         Request(value);
     }
+
+#if JOURNAL
+    private bool journalStarted, journalStopping;
+    private void TrackVisit(string action)
+    {
+        // The housing command may first visit another world. World arrival,
+        // landing checks and recovery all belong to the original request.
+        if (journalStarted) return;
+        JourneyJournal.Begin(action);
+        journalStarted = true;
+    }
+#endif
 
     private void Request(string value)
     {
         if (disposed) return;
         if (navigation.Flag?.Busy == true) { chat.Print("[机灵] 请先停止前往旗标，再发起跨服。"); return; }
         if (Active) { chat.Print("[机灵] 已有旅行正在进行，请先停止。"); return; }
+#if JOURNAL
+        TrackVisit("跨服旅行");
+#endif
         if (!client.IsLoggedIn || player.ContentId == 0) { End("等待角色登录。"); return; }
         var destination = WorldVisitCatalog.Resolve(worlds, value, player.HomeWorld.RowId);
         if (destination.Id == 0) { End("没有匹配的国服服务器，请输入全名。"); return; }
@@ -127,11 +148,15 @@ internal sealed partial class QuickWorldVisit : IDisposable
         character = player.ContentId;
         target = destination;
         hub = WorldVisitCatalog.Hub(prefs.Current.WorldVisitHub, client.TerritoryType);
+#if JOURNAL
+        JourneyJournal.Note("跨服目标已核实", "准备出发");
+#endif
         visitInputs = prefs.ManualActions?.VisitInputs ?? default;
         requested = Environment.TickCount64;
+        departure = new(requested);
         deadline = requested + 480_000;
         stable = next = 0;
-        Stage($"准备前往{destination.Label}，使用{HubLabel(hub.Id)}大水晶。");
+        Stage($"准备前往{destination.Label}，正在核对路线。");
     }
 
     private void Stage(string text)
@@ -145,6 +170,83 @@ internal sealed partial class QuickWorldVisit : IDisposable
     private static readonly InputId[] movement = [InputId.MOVE_FORE, InputId.MOVE_BACK, InputId.MOVE_LEFT,
         InputId.MOVE_RIGHT, InputId.MOVE_STRIFE_L, InputId.MOVE_STRIFE_R, InputId.MOVE_AND_STEER,
         InputId.AUTORUN_KEY, InputId.AUTORUN_PAD, InputId.ESC, InputId.PAD_CANCEL, InputId.JUMP];
+
+#if JOURNAL
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
+
+    private static long journalUiUntil;
+    private static readonly ShortcutBinding journalW = new('W'), journalA = new('A'), journalS = new('S'), journalD = new('D');
+
+    // ImGui access is restricted to Draw. Missing/stale UI observations are
+    // not evidence of movement. No text, key or binding enters the journal.
+    internal static void CaptureJournalUi()
+    {
+        Volatile.Write(ref journalUiUntil, JourneyJournal.Active && JourneyJournal.Enabled &&
+            !Dalamud.Bindings.ImGui.ImGui.GetIO().WantTextInput &&
+            !Dalamud.Bindings.ImGui.ImGui.GetIO().WantCaptureKeyboard ? Environment.TickCount64 + 200 : 0);
+    }
+
+    private static unsafe UIInputData* JournalInput()
+    {
+        if (!JourneyJournal.Active || !JourneyJournal.Enabled || Environment.TickCount64 >= Volatile.Read(ref journalUiUntil))
+            return null;
+        var game = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework.Instance();
+        if (game == null || game->WindowInactive || game->GameWindow == null || game->GameWindow->WindowHandle == 0 ||
+            game->GameWindow->WindowHandle != GetForegroundWindow()) return null;
+        var ui = RaptureAtkModule.Instance();
+        if (ui == null || FFXIVClientStructs.FFXIV.Component.GUI.AtkModule.MemberFunctionPointers.IsTextInputActive == null ||
+            ui->IsTextInputActive()) return null;
+        var input = UIInputData.Instance();
+        return input == null || input->Keybinds == null || InputData.MemberFunctionPointers.GetKeybind == null ? null : input;
+    }
+
+    internal static unsafe JumpEvidence.Result JumpPress(IGamepadState pad, ref JumpEvidence evidence)
+    {
+        try { return JumpObservation.Sample(ref evidence, JournalInput(), pad); }
+        catch { evidence.Block(); return JumpEvidence.Result.None; }
+    }
+
+    internal static unsafe string MovementSource()
+    {
+        const string unknown = "来源未明";
+        try
+        {
+            var input = JournalInput();
+            if (input == null || InputData.MemberFunctionPointers.IsInputIdDownIgnoreGamepadModifier == null) return unknown;
+            // Same evidence as WAYFINDER. Only check a foreground physical
+            // direction after the game reports its bound movement action.
+            foreach (var direction in movement)
+            {
+                if (direction is not (InputId.MOVE_FORE or InputId.MOVE_BACK or InputId.MOVE_LEFT or
+                    InputId.MOVE_RIGHT or InputId.MOVE_STRIFE_L or InputId.MOVE_STRIFE_R) ||
+                    !input->IsInputIdDownIgnoreGamepadModifier(direction)) continue;
+                var binding = input->GetKeybind(direction);
+                if (binding == null) continue;
+                foreach (var key in binding->KeySettings)
+                {
+                    var physical = key.Key switch
+                    {
+                        SeVirtualKey.W => journalW, SeVirtualKey.A => journalA,
+                        SeVirtualKey.S => journalS, SeVirtualKey.D => journalD, _ => null
+                    };
+                    if (physical != null && input->IsKeyDown(key.Key) && ShortcutKeys.HeldAtStartup(physical))
+                        return "玩家输入";
+                }
+            }
+        }
+        catch { /* Observation cannot affect travel. */ }
+        return unknown;
+    }
+
+    // Game-side movement also includes auto-run and synthetic directions.
+    internal static string InputCategory(string reason) =>
+        reason.Contains("未能核实输入") ? "无法核实输入状态" :
+        reason.Contains("移动或取消") ? "游戏收到移动或取消输入" :
+        reason.Contains("自动跑步") ? "移动信号或自动跑步" :
+        reason.Contains("点击或确认") ? "游戏收到点击或确认" :
+        reason.Contains("传送") ? "传送归属待核实" : "其他动作输入";
+#endif
 
     internal static unsafe string? Manual(bool loading, bool confirming = false)
     {
@@ -167,7 +269,13 @@ internal sealed partial class QuickWorldVisit : IDisposable
         try
         {
             var now = Environment.TickCount64;
-            if (Active) Update(now);
+            if (Active)
+            {
+                // Its own movement and teleport input must not cancel this request.
+                if (FollowingPathfinder) PollPathfinder(now);
+                else if (recovery.Waiting) ResumeTravel(now);
+                else Update(now);
+            }
             else if (refreshQuotes && now >= refreshAt) RefreshQuotes(now);
         }
         catch (Exception ex)
@@ -186,28 +294,38 @@ internal sealed partial class QuickWorldVisit : IDisposable
             player.ContentId != 0 && player.ContentId != character)
         { End("角色状态变化，已停止。"); return; }
         if (loading && transfer != null) sawLoading = true;
-        var manual = Manual(loading, started && !submitted && !menu.Submitted);
+        var manual = Manual(loading, started && !submitted && !menu.Submitted || HousingDialog && !HousingSubmitted);
         var actions = prefs.ManualActions;
         if (manual == null && actions != null && actions.VisitInputs != visitInputs && !submitted && !menu.Submitted)
         {
-            // Check both ownership and the active step. A manual teleport while
-            // walking, or a replacement MTR instance, cannot inherit this exception.
             var current = actions.VisitInputs;
+            var native = nativeTeleport.Review(current, now, client.TerritoryType,
+                transfer != null || sparrow?.Transferring == true);
             var owns = current.Overrides == visitInputs.Overrides && route is { IsCompleted: false } &&
                 provider != null && provider == navigation.VisitProvider && Owns();
             var stage = owns && statusGate.Matches(provider!) && statusGate.Handler is Func<string>
                 ? routeStatus.InvokeFunc() : null;
-            if (current.Interrupts(visitInputs, owns, stage))
+#if JOURNAL
+            JourneyJournal.Note("旅行传送输入复核", $"{native} · 最近动作类型 {current.LastKind} #{current.LastId}",
+                source: native == TransferInput.Own ? "LocalToolkit" : "来源未明");
+#endif
+            if (native == TransferInput.Observe)
+                Stage("传送回报延迟或重复，等待核实原定落点，未追加操作。");
+            else if (native == TransferInput.Interrupt && current.Interrupts(visitInputs, owns, stage))
                 manual = current.Overrides != visitInputs.Overrides ? "本次行程中收到新的手动技能输入"
-                    : "未能核实传送候选属于本次 MTR 传送步骤";
+                    : "未能核实传送候选属于本次行程";
             else if (prefs.Current.WorldVisitDiagnostics)
-                log.Information("[快速跨服] 本插件所属 MTR 行程中收到传送候选，保留路线，等待实际换区。");
+                log.Information("[快速跨服] 本次行程已提交传送，保留路线，等待实际落点。");
             visitInputs = current;
         }
         if (manual != null)
         {
             if (prefs.Current.WorldVisitDiagnostics) log.Information("[快速跨服] 让出原因 {Reason}，上一步 {Stage}", manual, status);
-            Cancel();
+#if JOURNAL
+            JourneyJournal.Note("旅行让出操作", InputCategory(manual),
+                source: manual.Contains("移动或取消") ? MovementSource() : "来源未明");
+#endif
+            End(manual);
             return;
         }
         if (now >= deadline) { End(submitted ? "游戏仍可能在排队，请查看原生跨界窗口。" : "行程超时，未重试。"); return; }
@@ -217,6 +335,9 @@ internal sealed partial class QuickWorldVisit : IDisposable
             { End("无法核实原跨服路线归属，未重新规划。"); return; }
             mayTeleport = false;
             partyStop = stop.InvokeFunc();
+#if JOURNAL
+            JourneyJournal.Note("组队后改用个人交通", "已请求撤销 MTR 路线");
+#endif
             Observe(partyStop);
             stopDeadline = now + 30_000;
             Stage("已组队，正在撤销原路线，随后改用个人交通。");
@@ -227,33 +348,89 @@ internal sealed partial class QuickWorldVisit : IDisposable
         next = now + 150;
         if (loading || player.ContentId == 0)
         {
-            if (deskVisit == null && doorInstance == 0 && route == null && transfer == null && !submitted && !menu.Submitted && !menu.DailyPending)
+            if (deskVisit == null && doorInstance == 0 && route == null && transfer == null &&
+                sparrow is not { Moving: true } and not { Transferring: true } && !submitted && !menu.Submitted && !menu.DailyPending && !HousingDialog)
             { End("正在换区，请稍后再试。"); return; }
             stable = 0;
             return;
         }
+        if (navigation.Poll().Pathfinder.Yield)
+        { End("探路者正在执行其他行程或暂时无法核实状态。"); return; }
         if (deskVisit != null && player.CurrentWorld.RowId == source &&
             client.TerritoryType == destinationRoom.Id)
-        { End($"已进入{destinationRoom.Name}。"); return; }
+        { Finish($"已进入{destinationRoom.Name}。"); return; }
         if (deskVisit != null && (flags[ConditionFlag.WatchingCutscene] || flags[ConditionFlag.WatchingCutscene78] ||
             flags[ConditionFlag.OccupiedInCutSceneEvent])) return;
         if (client.IsPvP || flags[ConditionFlag.InCombat] || flags[ConditionFlag.Unconscious] ||
             flags[ConditionFlag.BoundByDuty] || flags[ConditionFlag.BoundByDuty56] || flags[ConditionFlag.BoundByDuty95] ||
             flags[ConditionFlag.RidingPillion] || flags[ConditionFlag.OperatingSiegeMachine] ||
-            flags[ConditionFlag.Crafting] || flags[ConditionFlag.Gathering] || flags[ConditionFlag.TradeOpen] ||
+            flags[ConditionFlag.Crafting] || flags[ConditionFlag.Gathering] || flags[ConditionFlag.TradeOpen] && departure == null ||
             flags[ConditionFlag.WatchingCutscene] || flags[ConditionFlag.WatchingCutscene78])
         { End("当前处于战斗、副本、剧情或受限状态。"); return; }
         if (!submitted && !menu.Submitted && !menu.DailyPending && player.CurrentWorld.RowId != source)
         { End("当前服务器已变化，停止之前的请求。"); return; }
+        if (departure != null && !PrepareDeparture(now)) return;
+        if (residence is { Ready: false } pending && !PrepareMount(pending, now)) return;
+        if (residence is { Departure: { } ride } trip)
+        { PrepareHouseDeparture(trip, ride, now); return; }
         if (partyStop != null)
         {
             if (!partyStop.IsCompleted || route is not { IsCompleted: true }) return;
             if (!partyStop.IsCompletedSuccessfully || provider == null || provider != navigation.VisitProvider)
             { End("停止结果或导航插件已变化，未重新规划。"); return; }
             if (flags[ConditionFlag.Casting] || flags[ConditionFlag.Occupied] || crystals.ConfirmPending) return;
+#if JOURNAL
+            JourneyJournal.Note("MTR 已撤销", "按个人交通重新规划");
+#endif
             partyStop = route = null;
             provider = null;
             requested = now;
+        }
+        if (sparrow != null)
+        {
+            if (journey == Trip.House && !HouseLegValid())
+            { End("住宅区、区号或分区已改变，已停止原路线。"); return; }
+            if (flags[ConditionFlag.Mounted] || flags[ConditionFlag.InFlight] || flags[ConditionFlag.Diving])
+            { End("角色已骑乘、飞行或潜水，停止地面行程。"); return; }
+            var result = sparrow.Poll(now, client.TerritoryType, flags[ConditionFlag.Casting] ||
+                flags[ConditionFlag.Casting87] || flags[ConditionFlag.Occupied] || flags[ConditionFlag.OccupiedInEvent] ||
+                flags[ConditionFlag.OccupiedInQuestEvent] || gui.GameUiHidden, prefs.Current.FlagFare,
+                flags[ConditionFlag.Swimming]);
+            Stage(sparrow.Status);
+            if (result == SparrowTravel.Result.Unavailable)
+            {
+#if JOURNAL
+                JourneyJournal.Note("SPARROW 暂无合适的旅行路线", "重新核对交通设置");
+#endif
+                if (residence != null) { End("SPARROW 未找到符合当前交通设置的路线。"); return; }
+                sparrow = null;
+                requested = now;
+                return;
+            }
+            if (result == SparrowTravel.Result.Teleported)
+                nativeTeleport = new(now, client.TerritoryType, visitInputs);
+            if (result == SparrowTravel.Result.Stopped)
+            {
+                if (journey == Trip.House && sparrow.LocalWalkFailed && ChangeHouseLeg(now)) sparrow = null;
+                else End(sparrow.Status);
+                return;
+            }
+            if (result != SparrowTravel.Result.Arrived) return;
+            sparrow = null;
+            if (journey == Trip.Inn) BeginDesk(now);
+            else if (journey == Trip.House)
+            {
+                requested = now;
+                next = now + (residence?.Step == HouseStep.Street ? 1 : 450);
+                Stage("步行结束，正在核实住宅行程落点。");
+            }
+            else
+            {
+                atHub = true;
+                stable = now;
+                Stage("已结束寻路，正在复核目的地交互范围。");
+            }
+            return;
         }
         if (journey != Trip.None) { ContinueTravel(now); return; }
         if (transfer is { } direct)
@@ -262,12 +439,15 @@ internal sealed partial class QuickWorldVisit : IDisposable
             if (client.TerritoryType == direct.Origin) return;
             if (client.TerritoryType != hub.Territory) { End("未到达所选大水晶区域。"); return; }
             if (flags[ConditionFlag.Casting] || flags[ConditionFlag.Occupied] || crystals.ConfirmPending) return;
+#if JOURNAL
+            JourneyJournal.Note("大水晶传送落点已核实");
+#endif
             transfer = null;
             requested = now;
         }
         if (started)
         {
-            var result = menu.Poll(now);
+            var result = menu.Poll(now, actions?.LastStateError ?? 0);
             if (prefs.Current.WorldVisitDiagnostics && lastTrace != menu.Trace)
             {
                 lastTrace = menu.Trace;
@@ -276,8 +456,12 @@ internal sealed partial class QuickWorldVisit : IDisposable
             if (result == WorldVisitMenuState.Blocked) { End(menu.Status); return; }
             if (result == WorldVisitMenuState.Complete)
             {
-                End(player.CurrentWorld.RowId == target.Id && player.ContentId == character
-                    ? $"已确认抵达{target.Name}。" : "未能核实目标服务器，已停止。");
+                if (residence != null && residence.Address.World.Id == target.Id &&
+                    player.CurrentWorld.RowId == target.Id && player.ContentId == character)
+                { ResumeHouse(now); return; }
+                if (player.CurrentWorld.RowId == target.Id && player.ContentId == character)
+                    Finish($"已确认抵达{target.Name}。");
+                else End("未能核实目标服务器。");
                 return;
             }
             if (!submitted && (menu.Submitted || result == WorldVisitMenuState.Submitted))
@@ -317,10 +501,14 @@ internal sealed partial class QuickWorldVisit : IDisposable
         {
             if (!route.IsCompleted)
             {
-                if (provider != navigation.VisitProvider || !Owns() || snapshot.Navex.Yield || snapshot.Vnav.Yield)
+                if (provider != navigation.VisitProvider || !Owns() || snapshot.Navex.Yield || snapshot.Vnav.Yield || snapshot.Sparrow.Yield)
                     End("其他导航接管或路线已停止。");
                 return;
             }
+#if JOURNAL
+            JourneyJournal.Note("MTR 大水晶路线回执", route.IsCompletedSuccessfully ? "核对落点" :
+                route.IsCanceled ? "已取消" : "未完成", !route.IsCompletedSuccessfully);
+#endif
             if (!route.IsCompletedSuccessfully)
             { End(route.IsCanceled ? "MTR 行程被取消。" : "MTR 未能到达大水晶，未重复传送。"); return; }
             route = null;
@@ -360,27 +548,39 @@ internal sealed partial class QuickWorldVisit : IDisposable
         }
         if (now - requested > 5000) { End("跨服准备超时，请重新启动。"); return; }
         var canWalk = !flags[ConditionFlag.Mounted] && !flags[ConditionFlag.InFlight] && !flags[ConditionFlag.Diving];
+        if (canWalk && navigation.SparrowProvider != null &&
+            (menu.TryHub(hub.Id, out var point) || menu.TryHubPoint(hub.Id, out point)) &&
+            TrySparrow(hub.Territory, point, 5, HubLabel(hub.Id) + "大水晶", hub.Id)) return;
         if (client.TerritoryType == hub.Territory && canWalk && objects.LocalPlayer is { } actor &&
             menu.TryHub(hub.Id, out var crystal) &&
             snapshot.LocalTravel(Vector3.Distance(actor.Position, crystal), CanTravel(navigation.VisitProvider)) != NavigationEngine.Realm &&
-            (snapshot.CanSubmit(NavigationEngine.Navex) || snapshot.CanSubmit(NavigationEngine.Vnav) ||
+            (snapshot.CanSubmit(NavigationEngine.Sparrow) || snapshot.CanSubmit(NavigationEngine.Navex) || snapshot.CanSubmit(NavigationEngine.Vnav) ||
              snapshot.WaitForGround(false, false)))
         {
             ground = new(navigation, crystal, null);
+#if JOURNAL
+            JourneyJournal.Note("大水晶选路", "本地地面导航");
+#endif
             Stage("已核实本区大水晶，准备步行。");
             return;
         }
         if (client.TerritoryType != hub.Territory && canWalk && navigation.VisitProvider == null &&
             snapshot.Select(NavigationMode.PreferRealm) is NavigationEngine.Navex or NavigationEngine.Vnav)
         {
-            if (crystals.InParty) { End("组队时不发起大水晶传送，其他跨区路线需要 MappingTheRealm。"); return; }
+            if (crystals.InParty) { End("组队时不发起大水晶传送，当前未找到可用的跨区步行出口。"); return; }
             var fare = prefs.Current.FlagFare;
             var quote = FlagRoute.Direct(crystals.Read(), hub.Territory, default, fare, hub.Id);
-            if (quote == null) { End("没有符合费用设置的直达大水晶，其他跨区路线需要 MappingTheRealm。"); return; }
+            if (quote == null) { End("没有符合费用设置的直达大水晶或可用的跨区步行路线。"); return; }
+#if JOURNAL
+            JourneyJournal.Note("请求大水晶传送", $"报价 {quote.Cost} 金币");
+#endif
             if (!crystals.TryTeleport(quote, fare == FlagRoute.FreeOnly ? 0 : quote.Cost, out var reason))
             { End(reason); return; }
             transfer = quote;
-            visitInputs = actions?.VisitInputs ?? visitInputs;
+#if JOURNAL
+            JourneyJournal.Note("大水晶传送已受理", "等待游戏落点");
+#endif
+            nativeTeleport = new(now, client.TerritoryType, visitInputs);
             Stage(reason);
             return;
         }
@@ -399,7 +599,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
         var p = navigation.VisitProvider;
         if (!CanTravel(p))
         {
-            var reason = navigation.VisitNotice() ?? "MappingTheRealm 的寻路接口未就绪，请检查版本及加载状态。";
+            var reason = navigation.VisitNotice() ?? "当前没有可用的地面或跨区路线，请检查出口和传送设置。";
             End($"{reason}也可自行走到所选大水晶旁，下马后重试。");
             return;
         }
@@ -411,8 +611,14 @@ internal sealed partial class QuickWorldVisit : IDisposable
             : FlagRoute.Options(prefs.Current.FlagFare, FlagRoute.Inherit, false);
         trip["LandAndDismount"] = true;
         mayTeleport = FlagRoute.ConfigureTeleport(trip, crystals.InParty);
+#if JOURNAL
+        JourneyJournal.Note("请求 MTR 大水晶路线", $"允许传送 {mayTeleport}");
+#endif
         route = path.InvokeFunc(hub.Territory, hub.Id, 0f, trip);
         Observe(route);
+#if JOURNAL
+        JourneyJournal.Note("已发出 MTR 大水晶路线", "等待回执");
+#endif
         Stage($"MTR 正在前往{HubLabel(hub.Id)}大水晶，目的服为{target.Name}。");
     }
 
@@ -421,28 +627,157 @@ internal sealed partial class QuickWorldVisit : IDisposable
     private static void Observe(Task task) => _ = task.ContinueWith(static t => _ = t.Exception,
         CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
+    internal void StopTravel()
+    {
+        Cancel();
+        navigation.Flag?.Stop();
+    }
+
     private void Cancel()
     {
         if (!Active) return;
-        End(submitted || menu.Submitted ? "停止等待，游戏可能仍会完成跨界，请在原生窗口管理排队。" :
-            transfer != null ? "停止观察，已提交的传送仍可能完成。" : "已让出操作，停止本次旅行。");
+#if JOURNAL
+        journalStopping = true;
+        JourneyJournal.Note(disposed ? "卸载释放旅行" : "收到旅行停止指令",
+            FollowingPathfinder ? "仅释放本次探路者行程" :
+            submitted || menu.Submitted ? "跨服队列由游戏管理" :
+            transfer != null || sparrow?.Transferring == true || HousingSubmitted || recovery.Landing != 0 ?
+                "已提交的传送仍可能生效" : "释放当前路线");
+#endif
+        Finish("已停止本次旅行。" + (FollowingPathfinder ? "已提交的传送或跨界排队仍可能生效。" :
+            submitted || menu.Submitted ? "跨界排队可能仍在进行，请在原生窗口管理排队。" :
+            transfer != null || sparrow?.Transferring == true || HousingSubmitted || recovery.Landing != 0
+                ? "传送已提交，落地后不会自动续行。" : ""));
     }
 
     private void End(string reason)
     {
+        if (!Active || disposed) { Finish(reason); return; }
+        if (recovery.Waiting) return;
+        var now = Environment.TickCount64;
+        var landing = sparrow?.PendingTerritory ?? 0;
+        recovery.Defer(now, landing);
+#if JOURNAL
+        JourneyJournal.Note("旅行暂缓", landing != 0 || transfer != null || HousingSubmitted ?
+            "保留原传送，等待落点" : menu.Submitted || menu.DailyPending ?
+            "保留跨服请求，等待回执" : "保留原目标，等待恢复", true);
+#endif
+        ReleaseLeg();
+        var detail = reason.Split(['，', '。'], 2)[0];
+        Stage($"保留旅行目标，等待恢复（{detail}）。");
+    }
+
+    private void ResumeTravel(long now)
+    {
+        var zone = client.TerritoryType;
+        var loading = !client.IsLoggedIn || flags[ConditionFlag.BetweenAreas] || flags[ConditionFlag.BetweenAreas51] ||
+            flags[ConditionFlag.LoggingOut] || objects.LocalPlayer is not { IsDead: false } || player.CurrentWorld.RowId == 0;
+        var available = !loading && !flags[ConditionFlag.InCombat] && !flags[ConditionFlag.Unconscious] &&
+            !navigation.Snapshot.Pathfinder.Yield && !WorldQueueBusy() &&
+            !flags[ConditionFlag.WatchingCutscene] && !flags[ConditionFlag.WatchingCutscene78] &&
+            !flags[ConditionFlag.OccupiedInCutSceneEvent] && !gui.GameUiHidden &&
+            (player.CurrentWorld.RowId == source || target.Id != 0 && player.CurrentWorld.RowId == target.Id);
+        if (loading && transfer != null) sawLoading = true;
+        if (!recovery.Resume(now, character, player.ContentId, zone, available,
+            available && (Manual(false) != null || prefs.ManualActions?.Holding == true))) return;
+#if JOURNAL
+        JourneyJournal.Note("旅行恢复", "核对当前位置和原请求");
+#endif
+        requested = next = now;
+        deadline = now + 900_000;
+        visitInputs = prefs.ManualActions?.VisitInputs ?? default;
+        if (target.Id != 0 && player.CurrentWorld.RowId == target.Id)
+        {
+            if (residence != null)
+            {
+                ResumeHouse(now);
+                if (journey == Trip.House) departure = new(now);
+            }
+            else Finish($"已确认抵达{target.Name}。");
+            return;
+        }
+        if (transfer != null || HousingSubmitted || menu.Submitted || menu.DailyPending ||
+            deskVisit?.Confirmed == true || doorConfirmed)
+        {
+            Stage("正在复核原请求的实际落点。");
+#if JOURNAL
+            JourneyJournal.Note("复核已提交请求", "等待原操作的落点");
+#endif
+            return;
+        }
+        // Re-read the live world, ward, menus, position and mount. Do not
+        // resume an old callback, path token, or click a stale object.
+        menu.Reset();
+        started = atHub = submitted = false;
+        deskVisit = null;
+        doorInstance = 0;
+        companyRest = doorAt = 0;
+        if (residence is { } trip)
+        {
+            wardMenu.Reset();
+            housingNetwork.Reset();
+            trip.Step = HouseStep.Start;
+            if (!trip.Optional && !HousingSubmitted) trip.UsedNetwork = false;
+            trip.Departure = null;
+            trip.Ready = false;
+        }
+        departure = new(now);
+        Stage("正在从当前位置重新规划。");
+    }
+
+    private void ReleaseLeg()
+    {
+        pathfinderReceipt = PathfinderResult.None;
+        pathfinderStable = 0;
         try
         {
+            if (pathfinder.Active) pathfinder.Stop();
+            sparrow?.Release();
             ground?.Release();
             if (partyStop == null && route is { IsCompleted: false } && provider != null && stopGate.Matches(provider) && Owns())
+            {
                 Observe(stop.InvokeFunc());
+#if JOURNAL
+                JourneyJournal.Note("已请求释放 MTR 路线", "仅当前活动路段");
+#endif
+            }
         }
         catch (Exception ex) { log.Warning("[快速跨服] 未尝试全局停止。{Reason}", DiagnosticPrivacy.Error(ex)); }
-        Stage(reason);
+        sparrow = null;
         ground = null;
         route = partyStop = null;
         mayTeleport = false;
         provider = null;
+    }
+
+    private void Finish(string reason)
+    {
+        recovery.Clear();
+        ReleaseLeg();
+        pathfinderRetry = 0;
+#if JOURNAL
+        if (journalStarted)
+        {
+            var complete = Active && !disposed && !journalStopping;
+            JourneyJournal.End(disposed ? "卸载结束旅行" : journalStopping ? "已停止旅行" :
+                !complete ? "旅行未发起" : journey switch
+                {
+                    Trip.House => "已核实抵达门外",
+                    Trip.Inn => "已核实进入旅馆",
+                    Trip.Company => "已抵达军团目的地",
+                    Trip.Crystal => "已核实传送落点",
+                    _ => "已核实跨服落点",
+                }, "", !complete && !disposed && !journalStopping);
+        }
+        journalStarted = journalStopping = false;
+#endif
+        Stage(reason);
         menu.Reset();
+        wardMenu.Reset();
+        housingNetwork.Reset();
+        residence = null;
+        departure = null;
+        nativeTeleport = default;
         lastTrace = "";
         target = default;
         journey = Trip.None;
@@ -468,5 +803,6 @@ internal sealed partial class QuickWorldVisit : IDisposable
         if (registered) commands.RemoveHandler(Command);
         if (travelRegistered) commands.RemoveHandler(TravelCommand);
         if (Active) Cancel();
+        pathfinder.Dispose();
     }
 }

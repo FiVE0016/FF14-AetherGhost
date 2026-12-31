@@ -106,7 +106,7 @@ internal sealed unsafe class AutoPotionModule : IDisposable
                 return;
 
             nextPoll = now + 1_200;
-            if (!manager->UseAction(ActionType.Item, ActionId(selected), NoTarget, AnyBagSlot))
+            if (!OwnedGameAction.Submit(manager, ActionType.Item, ActionId(selected), NoTarget, AnyBagSlot))
                 return;
 
             var name = itemSheet.GetRow(selected.ItemId).Name.ToString();

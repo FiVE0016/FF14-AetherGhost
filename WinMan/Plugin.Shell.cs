@@ -29,7 +29,7 @@ internal sealed partial class WindowManagerModule
         // Stable page and icon IDs are also used by the search index.
         (ToolPage? Page, int Icon)[] menu =
         [
-            (ToolPage.Overview, 0), (null, 1), (ToolPage.Combat, 3),
+            (null, 1), (ToolPage.Combat, 3),
             (ToolPage.Support, 4), (ToolPage.Mobility, 5), (ToolPage.Windows, 6),
             (ToolPage.Input, 24), (ToolPage.Items, 7),
             (ToolPage.Plugins, 17), (ToolPage.Languages, 8), (ToolPage.HostSettings, 12),
@@ -42,7 +42,6 @@ internal sealed partial class WindowManagerModule
     internal static string MenuTitle(ToolPage? item) => item switch
     {
         null => "我的收藏",
-        ToolPage.Overview => "运行总览",
         ToolPage.Combat => "PvE 战斗",
         ToolPage.Support => "治疗与支援",
         ToolPage.Mobility => "移动与寻路",
@@ -97,6 +96,11 @@ internal sealed partial class WindowManagerModule
 
     private void SelectMenu(ToolPage? item)
     {
+        if (item == null)
+        {
+            if (ShowingFavorites) return;
+            Remember();
+        }
         Navigate(item ?? page);
         favorites = !item.HasValue;
     }
@@ -294,7 +298,7 @@ internal sealed partial class WindowManagerModule
                     var showName = ShowCharacterName;
                     if (ToolboxUi.Toggle("显示当前角色名", ref showName))
                         StoreAppearance(c => c.ShowCharacterName = showName);
-                    if (ImGui.IsItemHovered()) ImGui.SetTooltip("同时控制底栏、欢迎页和运行总览的角色名显示。");
+                    if (ImGui.IsItemHovered()) ImGui.SetTooltip("同时控制底栏和欢迎页的角色名显示。");
                     recommended.Draw(preferences.Current, StoreAppearance, "包含战斗走位、旗标路线和消耗金币的 NPC 自动修理，保留私人配置。");
                     DrawColorEditor();
                     DrawMousePreference(true);

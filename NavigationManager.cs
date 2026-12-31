@@ -9,6 +9,7 @@ internal readonly record struct NavigationBinding(NavigationEngine Engine, Assem
 {
     internal string Name => Engine switch
     {
+        NavigationEngine.Sparrow => "SPARROW",
         NavigationEngine.Navex => "Navex",
         NavigationEngine.Vnav => "vnavmesh",
         _ => "MappingTheRealm",
@@ -26,8 +27,10 @@ internal sealed partial class NavigationManager : IDisposable
     private readonly RealmNavigation realm;
     private readonly VnavNavigation vnav;
     private readonly NavexNavigation navex;
-    private Assembly? realmPlugin, vnavPlugin, navexPlugin;
-    private bool realmConflict, vnavConflict, navexConflict;
+    private readonly SparrowNavigation sparrow;
+    private readonly PathfinderMonitor pathfinder;
+    private Assembly? realmPlugin, vnavPlugin, navexPlugin, sparrowPlugin;
+    private bool realmConflict, vnavConflict, navexConflict, sparrowConflict;
     private int dirty = 1;
     private long nextScan, nextPoll, nextWarning, nextBlockCheck;
     private DateTime sampled;
@@ -49,12 +52,18 @@ internal sealed partial class NavigationManager : IDisposable
         realm = new(pi) { Territory = () => client.TerritoryType };
         vnav = new(pi);
         navex = new(pi);
+        sparrow = new(pi);
+        pathfinder = new(pi);
+        Travel = new(pi, this);
         pi.ActivePluginsChanged += PluginsChanged;
         framework.Update += Update;
     }
 
     internal NavigationMode Mode => (NavigationMode)preferences.Current.ApproachNavigationMode;
     internal NavigationSnapshot Snapshot => current.Engines;
+    internal SparrowTravel Travel { get; }
+    internal Assembly? SparrowProvider => sparrowConflict || sparrowPlugin == null ||
+        pi.GetPlugin(sparrowPlugin) is not { IsLoaded: true, InternalName: "Sparrow" } ? null : sparrowPlugin;
     internal void Report(string message) => lastEvent = message;
 
     internal bool NeedsBlockReason()
@@ -72,7 +81,7 @@ internal sealed partial class NavigationManager : IDisposable
     private readonly TravelActivity travelActivity = new("LocalToolkit");
     private void Update(IFramework _)
     {
-        travelActivity.Set(Flag?.Busy == true || WorldVisit?.Active == true);
+        travelActivity.Set(Flag?.Busy == true || WorldVisit?.Active == true || Snapshot.Pathfinder.Active);
         var now = Environment.TickCount64;
         if (now < nextPoll && Volatile.Read(ref dirty) == 0) return;
         nextPoll = now + 200;
@@ -81,26 +90,27 @@ internal sealed partial class NavigationManager : IDisposable
         {
             nextReport = now + 15_000;
             reported = status;
-            log.Information("[统一寻路] MTR {Mtr}，vnavmesh {Vnav}，Navex {Navex}。短途引擎 {Provider}。",
-                Describe(status.Realm), Describe(status.Vnav), Describe(status.Navex), status.Select(Mode));
+            log.Information("[统一寻路] 探路者 {Pathfinder}，SPARROW {Sparrow}，MTR {Mtr}，vnavmesh {Vnav}，Navex {Navex}。短途引擎 {Provider}。",
+                Describe(status.Pathfinder), Describe(status.Sparrow), Describe(status.Realm), Describe(status.Vnav), Describe(status.Navex), status.Select(Mode));
         }
     }
 
     private void Scan()
     {
-        realmPlugin = vnavPlugin = navexPlugin = null;
-        realmConflict = vnavConflict = navexConflict = false;
+        realmPlugin = vnavPlugin = navexPlugin = sparrowPlugin = null;
+        realmConflict = vnavConflict = navexConflict = sparrowConflict = false;
         foreach (var a in AppDomain.CurrentDomain.GetAssemblies())
         {
             if (a.IsDynamic) continue;
             var name = a.GetName().Name;
-            if (name is not ("MappingTheRealm" or "vnavmesh" or "Navex") ||
+            if (name is not ("MappingTheRealm" or "vnavmesh" or "Navex" or "Sparrow") ||
                 pi.GetPlugin(a) is not { IsLoaded: true } plugin || plugin.InternalName != name) continue;
             switch (name)
             {
                 case "MappingTheRealm": realmConflict |= realmPlugin != null; realmPlugin = a; break;
                 case "vnavmesh": vnavConflict |= vnavPlugin != null; vnavPlugin = a; break;
                 case "Navex": navexConflict |= navexPlugin != null; navexPlugin = a; break;
+                case "Sparrow": sparrowConflict |= sparrowPlugin != null; sparrowPlugin = a; break;
             }
         }
 
@@ -113,6 +123,7 @@ internal sealed partial class NavigationManager : IDisposable
                 case "MappingTheRealm": realmConflict |= realmPlugin == null; break;
                 case "vnavmesh": vnavConflict |= vnavPlugin == null; break;
                 case "Navex": navexConflict |= navexPlugin == null; break;
+                case "Sparrow": sparrowConflict |= sparrowPlugin == null; break;
             }
         }
     }
@@ -131,15 +142,16 @@ internal sealed partial class NavigationManager : IDisposable
             if (Interlocked.Exchange(ref dirty, 0) != 0 || now >= nextScan)
             {
                 Scan();
-                nextScan = now + (realmConflict || vnavConflict || navexConflict ? 1_000 : 15_000);
+                nextScan = now + (realmConflict || vnavConflict || navexConflict || sparrowConflict ? 1_000 : 15_000);
             }
             state = new(realmConflict ? unknown : realm.Read(realmPlugin),
                 vnavConflict ? unknown : vnav.Read(vnavPlugin),
-                navexConflict ? unknown : navex.Read(navexPlugin));
+                navexConflict ? unknown : navex.Read(navexPlugin),
+                sparrowConflict ? unknown : sparrow.Read(sparrowPlugin), pathfinder.Read());
         }
         catch (Exception ex)
         {
-            state = new(unknown, unknown, unknown);
+            state = new(unknown, unknown, unknown, unknown, unknown);
             if (now >= nextWarning)
             {
                 nextWarning = now + 10_000;
@@ -153,19 +165,22 @@ internal sealed partial class NavigationManager : IDisposable
     internal bool IsCurrent(NavigationBinding binding) =>
         pi.GetPlugin(binding.Provider) is { IsLoaded: true } plugin &&
         (binding.Engine == NavigationEngine.Realm && plugin.InternalName == "MappingTheRealm" && realmPlugin == binding.Provider ||
+         binding.Engine == NavigationEngine.Sparrow && SparrowProvider == binding.Provider ||
          binding.Engine == NavigationEngine.Vnav && plugin.InternalName == "vnavmesh" && vnavPlugin == binding.Provider ||
          binding.Engine == NavigationEngine.Navex && plugin.InternalName == "Navex" && navexPlugin == binding.Provider);
 
-    internal NavigationBinding? Acquire(bool excludeNavex = false, bool excludeVnav = false, bool automatic = false)
+    internal NavigationBinding? Acquire(bool excludeNavex = false, bool excludeVnav = false, bool automatic = false,
+        bool excludeSparrow = false)
     {
         if (disposed || !framework.IsInFrameworkUpdateThread) return null;
         var engine = Poll(force: true).SelectFor(automatic ? NavigationScene.Local : NavigationScene.Combat,
-            automatic ? NavigationMode.PreferRealm : Mode, excludeNavex, excludeVnav);
+            automatic ? NavigationMode.PreferRealm : Mode, excludeNavex, excludeVnav, excludeSparrow: excludeSparrow);
         NavigationBinding? binding = engine switch
         {
             NavigationEngine.Realm when realmPlugin != null => new(engine, realmPlugin, realm),
             NavigationEngine.Vnav when vnavPlugin != null => new(engine, vnavPlugin, vnav),
             NavigationEngine.Navex when navexPlugin != null => new(engine, navexPlugin, navex),
+            NavigationEngine.Sparrow when sparrowPlugin != null => new(engine, sparrowPlugin, sparrow),
             _ => null,
         };
         return binding is { } value && IsCurrent(value) ? value : null;
@@ -174,12 +189,15 @@ internal sealed partial class NavigationManager : IDisposable
     internal (int Running, int Waypoints) Sample()
     {
         var state = Poll();
-        if (state.Realm.State == NavigationState.Moving || state.Navex.State == NavigationState.Moving) return (1, -1);
+        if (state.Realm.State == NavigationState.Moving || state.Navex.State == NavigationState.Moving ||
+            state.Sparrow.State == NavigationState.Moving || state.Pathfinder.State == NavigationState.Moving) return (1, -1);
         if (state.Vnav.State == NavigationState.Moving && vnavPlugin != null)
             return (1, vnav.Count(vnavPlugin));
         if (state.Realm.State == NavigationState.Unknown || state.Vnav.State == NavigationState.Unknown ||
-            state.Navex.State == NavigationState.Unknown || state is { Realm.State: NavigationState.Missing,
-            Vnav.State: NavigationState.Missing, Navex.State: NavigationState.Missing }) return (-1, -1);
+            state.Navex.State == NavigationState.Unknown || state.Sparrow.State == NavigationState.Unknown ||
+            state.Pathfinder.State == NavigationState.Unknown ||
+            state is { Realm.State: NavigationState.Missing, Vnav.State: NavigationState.Missing,
+                Navex.State: NavigationState.Missing, Sparrow.State: NavigationState.Missing, Pathfinder.State: NavigationState.Missing }) return (-1, -1);
         return (0, 0);
     }
 
@@ -205,6 +223,8 @@ internal sealed class GroundLeg(NavigationManager navigation, Vector3? crystal, 
     private long deadline;
     private Vector3 start, destination;
     private bool triedNavex, triedVnav;
+    // Only Sparrow.Travel can validate the floor of a heightless map flag.
+    private bool triedSparrow = flag.HasValue;
     private long waitUntil;
     internal string Status { get; private set; } = "准备地面寻路。";
 
@@ -214,15 +234,16 @@ internal sealed class GroundLeg(NavigationManager navigation, Vector3? crystal, 
         {
             var ready = navigation.Poll(true);
             if (ready.Yield) return Stop("其他导航正在工作，未接管。");
-            if (ready.WaitForGround(triedNavex, triedVnav))
+            if (ready.WaitForGround(triedNavex, triedVnav, triedSparrow))
             {
                 if (waitUntil == 0) waitUntil = now + 45000;
                 if (now >= waitUntil) return Stop("等待地面网格超时，请检查本区寻路数据。");
                 Status = "正在生成本区地面网格，就绪后继续。";
                 return GroundState.Pending;
             }
-            if (navigation.Acquire(triedNavex, triedVnav, automatic: true) is not { } selected ||
+            if (navigation.Acquire(triedNavex, triedVnav, automatic: true, excludeSparrow: triedSparrow) is not { } selected ||
                 selected.Engine == NavigationEngine.Realm) return GroundState.UseRealm;
+            triedSparrow |= selected.Engine == NavigationEngine.Sparrow;
             triedNavex |= selected.Engine == NavigationEngine.Navex;
             triedVnav |= selected.Engine == NavigationEngine.Vnav;
             var target = crystal;
@@ -271,6 +292,9 @@ internal sealed class GroundLeg(NavigationManager navigation, Vector3? crystal, 
         var movement = active.Driver.Move(active.Provider, points);
         if (!movement.IsCompletedSuccessfully || !active.Driver.Owns(active.Provider, points))
             return Stop("地面移动未获确认，已停止。");
+#if JOURNAL
+        JourneyJournal.Note("地面移动已确认", active.Name, source:"LocalToolkit");
+#endif
         Status = $"{active.Name} 正在沿地面路径前进。";
         return GroundState.Pending;
     }

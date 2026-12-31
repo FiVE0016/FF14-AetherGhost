@@ -7,9 +7,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>LocalToolkit</AssemblyName>
     <RootNamespace>LocalToolkit</RootNamespace>
-    <Version>1.0.10.180</Version>
-    <AssemblyVersion>1.0.10.180</AssemblyVersion>
-    <FileVersion>1.0.10.180</FileVersion>
+    <Version>1.0.10.197</Version>
+    <AssemblyVersion>1.0.10.197</AssemblyVersion>
+    <FileVersion>1.0.10.197</FileVersion>
+    <DefineConstants>$(DefineConstants);JOURNAL</DefineConstants>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
@@ -19,6 +20,7 @@
     <Compile Remove="tests/**/*.cs;Dredgen/**/*.cs;Wayfinder/**/*.cs" />
     <None Remove="Dredgen/**/*;Wayfinder/**/*" />
     <Compile Include="Wayfinder/AetheryteTravel.cs" Link="Shared/AetheryteTravel.cs" />
+    <Compile Include="Wayfinder/RideController.cs;Wayfinder/RidePolicy.cs" LinkBase="Shared" />
     <EmbeddedResource Include="BossModChinese/*.json" LogicalName="BossModChinese.%(Filename).json" WithCulture="false" />
     <EmbeddedResource Include="PluginLocalization/*.json" LogicalName="PluginLocalization.%(Filename).json" WithCulture="false" />
     <EmbeddedResource Include="Art/*.png;Art/Lucide.LICENSE" LogicalName="LocalToolkit.Art.%(Filename)%(Extension)" WithCulture="false" />

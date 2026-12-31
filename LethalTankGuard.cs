@@ -122,7 +122,7 @@ internal sealed unsafe class LethalTankGuard(ToolboxPreferences preferences, ICl
                 return;
             }
             retry = now + 250;
-            if (!am->UseAction(ActionType.Action, action, self))
+            if (!OwnedGameAction.Submit(am, ActionType.Action, action, self))
             {
                 LastDecision = "已预警，游戏未受理无敌请求。";
                 return;

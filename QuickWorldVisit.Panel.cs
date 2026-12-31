@@ -6,10 +6,11 @@ namespace LocalToolkit;
 internal sealed partial class QuickWorldVisit
 {
     internal const string Title = "轨道转移";
-    private enum Page { Crystals, Inn, World, Flag, Company }
+    private enum Page { Crystals, Inn, World, Flag, Company, House }
     private Page page;
     private static string CrystalKey(uint id) => id.ToString(System.Globalization.CultureInfo.InvariantCulture);
-    internal void OpenTravelPage(bool world) => page = world ? Page.World : Page.Crystals;
+    internal void OpenTravelPage(bool world, bool house = false) =>
+        page = house ? Page.House : world ? Page.World : Page.Crystals;
     private string crystalFilter = "";
     private bool savedOnly, byPrice;
     private string filter = "";
@@ -41,13 +42,16 @@ internal sealed partial class QuickWorldVisit
         if (!travelRegistered) ImGui.TextWrapped("旅行命令已被占用，请使用本页按钮。");
         if (Active)
         {
-            if (ImGui.Button(submitted ? "停止观察排队" : "停止旅行")) Cancel();
+            if (residence != null) ImGui.TextWrapped($"目的地 · {residence.Address.Label}");
+            if (ImGui.Button(submitted || menu.Submitted ? "停止观察排队###AGTripStop" : "停止旅行###AGTripStop"))
+                Cancel();
+            ImGui.SameLine();
+            ImGui.TextDisabled("/agtravel stop");
             return;
         }
-        if (navigation.Flag is { Busy: true } running)
+        if (page != Page.Flag && navigation.Flag is { Busy: true } running)
         {
-            ImGui.TextWrapped(running.Status);
-            if (ImGui.Button("停止前往旗标")) running.Toggle();
+            running.DrawToggle();
             return;
         }
 
@@ -63,6 +67,7 @@ internal sealed partial class QuickWorldVisit
             finally { if (selected) ImGui.PopStyleColor(); }
         }
         Tab(Page.Crystals, "传送");
+        Tab(Page.House, "按址前往");
         Tab(Page.Inn, "回旅馆");
         Tab(Page.Company, "大国防联军");
         Tab(Page.World, "跨服");
@@ -72,8 +77,7 @@ internal sealed partial class QuickWorldVisit
         if (page == Page.Flag)
         {
             if (navigation.Flag is not { } flag) { ImGui.TextWrapped("旗标功能未就绪。"); return; }
-            if (ImGui.Button("前往旗标所在地")) flag.Toggle();
-            ImGui.TextWrapped(flag.Status);
+            flag.DrawToggle();
             flag.DrawSettings();
             return;
         }
@@ -93,7 +97,8 @@ internal sealed partial class QuickWorldVisit
             finally { ImGui.EndCombo(); }
         }
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("与旗标路线共用。旅馆会比较路线，指定水晶按实时报价直达。");
-        if (page == Page.Company) DrawCompany();
+        if (page == Page.House) DrawAddressPanel();
+        else if (page == Page.Company) DrawCompany();
         else if (page == Page.Inn) DrawInns();
         else DrawCrystals();
     }
@@ -101,8 +106,8 @@ internal sealed partial class QuickWorldVisit
     private void DrawInns()
     {
         if (navigation.VisitNotice(panel: true) is { } notice) ImGui.TextWrapped(notice);
-        ImGui.TextWrapped("优先当前主城，在外地按已解锁主城的水晶报价选旅馆。可指定一家，MappingTheRealm 负责带路，AETHER GHOST 到前台后自动办理入住。");
-        ImGui.TextWrapped("沿用旗标坐骑和费用策略。组队时不用大水晶，旅馆本身免费，途中可能产生交通费。");
+        ImGui.TextWrapped("优先当前主城，在外地按已解锁主城的水晶报价选旅馆。可指定一家，优先由探路者带到前台，AETHER GHOST 自动办理入住。");
+        ImGui.TextWrapped("旅馆本身免费，途中可能产生交通费。组队、不许付款或探路者不可用时，沿用旗标坐骑和费用策略。");
         var id = prefs.Current.TravelInn;
         var preferred = Inns.FirstOrDefault(r => r.Id == id);
         ImGui.SetNextItemWidth(MathF.Min(ImGui.GetContentRegionAvail().X, ImGui.GetFontSize() * 24));
@@ -260,7 +265,7 @@ internal sealed partial class QuickWorldVisit
         var here = player.CurrentWorld.RowId;
         var home = player.HomeWorld.RowId;
         if (navigation?.VisitNotice(panel: true) is { } notice)
-            ImGui.TextWrapped($"同城可用 Navex 或 vnavmesh 步行。跨区直达所选水晶沿用旗标费用设置。其他交通需要 MTR。{notice}");
+            ImGui.TextWrapped($"同城可用 Navex 或 vnavmesh 步行。跨区直达所选水晶沿用旗标费用设置。通过步行出口换区时，{notice}");
         if (!registered) ImGui.TextWrapped("跨服命令已被占用，仅可用本页面按钮。");
         ImGui.BeginDisabled(home == 0 || home == here);
         try { if (ImGui.Button("一键回原服")) Request("home"); }
@@ -277,7 +282,7 @@ internal sealed partial class QuickWorldVisit
             }
             finally { ImGui.EndCombo(); }
         }
-        ImGui.TextWrapped("自动识别 Daily 或原生选服界面。点击访问后自动选服和确认，途中可能产生传送费。");
+        ImGui.TextWrapped("优先使用探路者，由它选路并限制传送费。组队、不许付款或探路者不可用时，按所选主城和旗标费用设置出发，自动识别 Daily 或原生选服界面。");
         var detailed = prefs.Current.WorldVisitDiagnostics;
         if (ImGui.Checkbox("记录跨服诊断", ref detailed)) Save(c => c.WorldVisitDiagnostics = detailed);
         if (registered && ImGui.CollapsingHeader("拖到热键栏 · 回原服和收藏服务器"))

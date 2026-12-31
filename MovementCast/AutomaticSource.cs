@@ -45,6 +45,7 @@ internal static class AutomaticSource
         ("MappingTheRealm.RouteExecutor", "UpdateTeleport") => true,
         ("MappingTheRealm.MappingTheRealmCore" or "MappingTheRealm.WorldTravel.GameInterop.ClientStructsRuntime", "Teleport") => true,
         ("MappingTheRealm.Navigation.Movement.MotionDriver", "UseAction") => true,
+        ("Sparrow.Drive", "TakeOff" or "TryGroundJump" or "SendJump") => true,
         ("Wayfinder.RideController", "Change" or "Mount" or "Dismount") => true,
         ("Wayfinder.AetheryteTravel", "TryTeleport") => true,
         ("Wayfinder.Plugin", "TryFieldSkill" or "SetFieldAttack") => true,

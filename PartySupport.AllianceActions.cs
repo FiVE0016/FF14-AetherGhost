@@ -198,7 +198,7 @@ internal sealed unsafe partial class PartySupport
                     if (manager->ActionQueued || HasSupportLock()) return false;
                     var prepared = RaiseGuard is { Automatic: true } guard
                         ? guard.Request(RaiseSource.Alliance, raiseId, raise.GameObjectId, true, false)
-                        : manager->UseAction(ActionType.Action, Policy.Swiftcast, player.GameObjectId);
+                        : OwnedGameAction.Submit(manager, ActionType.Action, Policy.Swiftcast, player.GameObjectId);
                     if (!prepared) return false;
                     swiftReservation = now + 1600;
                     return true;

@@ -7,7 +7,9 @@ namespace LocalToolkit.WinMan;
 internal sealed partial class WindowManagerModule
 {
     private readonly OverlapMonitor? overlap;
-    private bool showCompatibility;
+    private long overlapLastDraw;
+    private bool WatchingOverlaps => open && !Listing && page == ToolPage.Maintenance && Selected == "重复功能" &&
+        overlapLastDraw != 0 && Environment.TickCount64 - overlapLastDraw < 750;
     private int overlapFilter;
     private string overlapSearch = "";
     private bool resetOverlapScroll;
@@ -17,15 +19,13 @@ internal sealed partial class WindowManagerModule
 
     private static int Bucket(OverlapMonitor.Pair pair) => !pair.Verified ? 4 : (int)pair.Rule.Kind;
 
-    private bool DrawOverlapTab(PluginCenterIndex index)
+    private void DrawOverlaps()
     {
         var f = Em;
-        if (ToolboxUi.Tab("重复功能", !showCompatibility)) showCompatibility = false;
+        overlapLastDraw = Environment.TickCount64;
+        ImGui.TextUnformatted("自动检测与恢复");
         ToolboxHelp.Inline(MaintenanceHelpTopics.Overlaps);
-        ToolboxHelp.SameLineIfFits(8 * f);
-        if (ToolboxUi.Tab("插件兼容 " + index.Health.Length, showCompatibility)) showCompatibility = true;
-        if (showCompatibility) return false;
-        if (overlap == null) { ImGui.TextWrapped("正在等待插件配置服务。"); return true; }
+        if (overlap == null) { ImGui.TextWrapped("正在等待插件配置服务。"); return; }
 
         ToolboxHelp.SameLineIfFits(5 * f);
         if (ImGui.SmallButton("重新检测")) overlap.Refresh();
@@ -45,9 +45,13 @@ internal sealed partial class WindowManagerModule
         if (report == null)
         {
             ImGui.TextWrapped("正在读取已加载插件的开关。只检查已适配的项目，不会自动更改设置。");
-            return true;
+            return;
         }
 
+        // Only the settings links need installed plugin handles. Do not load the installer's catalog here.
+        RefreshLauncher(lastLauncherDraw = overlapLastDraw);
+        if (launcherError != null) ImGui.TextWrapped(launcherError);
+        if (launcherListError != null) ImGui.TextWrapped(launcherListError);
         Span<int> counts = stackalloc int[7];
         counts.Clear();
         foreach (var item in report.Rows) counts[Bucket(item)]++;
@@ -106,12 +110,12 @@ internal sealed partial class WindowManagerModule
                 }
             }
             finally { ImGui.EndDisabled(); }
-            return true;
+            return;
         }
         var draw = ImGui.BeginChild("##overlapList", new Vector2(0, Math.Max(f * 9, ImGui.GetContentRegionAvail().Y)), false);
         try
         {
-            if (!draw) return true;
+            if (!draw) return;
             if (resetOverlapScroll) { ImGui.SetScrollY(0); resetOverlapScroll = false; }
             var term = overlapSearch.Trim();
             bool Match(string value) => value.Contains(term, StringComparison.OrdinalIgnoreCase);
@@ -136,7 +140,7 @@ internal sealed partial class WindowManagerModule
                     if (overlapFilter == 3 && item.Backup == null) continue;
                     if (!(Match(item.Title) || Match(item.Key) || Match(OverlapRule.Label(item.Owner)))) continue;
                     found = true;
-                    DrawSwitch(index, item, reason, true);
+                    DrawSwitch(item, reason, true);
                     ImGui.Separator();
                 }
             }
@@ -159,8 +163,8 @@ internal sealed partial class WindowManagerModule
                     }
                     ImGui.TextWrapped(rule.Reason);
                     if (item.Suspended) ImGui.TextWrapped("QST 16 当前缺少原版 BossMod 或 MTR，或 BMR 未停用。");
-                    DrawSwitch(index, item.Left, reason, false);
-                    DrawSwitch(index, item.Right, reason, false);
+                    DrawSwitch(item.Left, reason, false);
+                    DrawSwitch(item.Right, reason, false);
                     ImGui.Separator();
                 }
                 finally { ImGui.PopID(); }
@@ -168,7 +172,6 @@ internal sealed partial class WindowManagerModule
             if (!found) ImGui.TextDisabled(term.Length != 0 ? "没有匹配结果" : "此分类暂无项目");
         }
         finally { ImGui.EndChild(); }
-        return true;
     }
 
     private static HelpTopic? LocalOption(string key) => key switch
@@ -187,7 +190,7 @@ internal sealed partial class WindowManagerModule
         _ => null,
     };
 
-    private void DrawSwitch(PluginCenterIndex index, OverlapMonitor.Finding item, string? reason, bool title)
+    private void DrawSwitch(OverlapMonitor.Finding item, string? reason, bool title)
     {
         var name = OverlapRule.Label(item.Owner);
         ImGui.PushID(item.Key);
@@ -230,11 +233,11 @@ internal sealed partial class WindowManagerModule
                 ToolboxHelp.SameLineIfFits(Em * 6);
                 if (ImGui.SmallButton("查看设置")) GoToTopic(topic);
             }
-            else if (item.Owner != "LocalToolkit" && index.Local.FirstOrDefault(r => r.Id == item.Owner)?.Plugin is
-                     { IsLoaded: true, HasConfigUi: true } plugin)
+            else if (item.Owner != "LocalToolkit" && launcherListError == null &&
+                launcherEntries.FirstOrDefault(r => r.Key.Internal == item.Owner) is { Settings: true } entry)
             {
                 ToolboxHelp.SameLineIfFits(Em * 6);
-                if (ImGui.SmallButton("插件设置")) QueueLaunch(plugin, true);
+                if (ImGui.SmallButton("插件设置")) QueueLaunch(entry.Plugin, true);
             }
         }
         finally { ImGui.PopID(); }

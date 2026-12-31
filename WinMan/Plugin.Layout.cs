@@ -12,10 +12,10 @@ internal sealed partial class WindowManagerModule
     internal static readonly string[] WindowTabs = ["窗口与组合", "行为设置", "选项卡顺序", "界面层级", "窗口检查"];
     // Keep persisted/tab routing IDs stable while displaying the new tab in pinyin order.
     private static readonly int[] WindowTabOrder = [0, 4, 3, 1, 2];
-    private ToolPage page = ToolPage.Overview;
+    private ToolPage page = ToolPage.Combat;
     private int windowTab;
     private string search = "";
-    private bool favorites;
+    private bool favorites = true;
     private ToolLink? destination;
     private string? favoriteError;
     private string? lastQuery;
@@ -24,6 +24,7 @@ internal sealed partial class WindowManagerModule
 
     private const ImGuiWindowFlags FixedPane = ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
     private bool Listing => favorites || !string.IsNullOrWhiteSpace(search);
+    private bool ShowingFavorites => favorites && string.IsNullOrWhiteSpace(search);
 
     private void DrawSettings()
     {
@@ -88,12 +89,11 @@ internal sealed partial class WindowManagerModule
         top.Y = ImGui.GetCursorScreenPos().Y;
         var area = new Vector2(size.X - 2 * inset, Math.Max(em * 2, bottom - top.Y - em * .58f));
         var listing = Listing;
-        var home = !listing && page == ToolPage.Overview;
         var id = listing ? "##find" : $"##page{(int)page}.{windowTab}";
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(em * .9f));
         ImGui.PushStyleVar(ImGuiStyleVar.ChildBorderSize, 1f);
-        ImGui.PushStyleColor(ImGuiCol.ChildBg, home ? Vector4.Zero : ToolboxUi.Surface);
-        var content = ImGui.BeginChild(id, area, !home);
+        ImGui.PushStyleColor(ImGuiCol.ChildBg, ToolboxUi.Surface);
+        var content = ImGui.BeginChild(id, area, true);
         try
         {
             if (content)
@@ -118,7 +118,6 @@ internal sealed partial class WindowManagerModule
         var title = query ? "搜索结果" : MenuTitle(favorites ? null : page);
         var hint = query ? "按回车打开首项" : favorites ? "常用功能与快捷入口" : page switch
         {
-            ToolPage.Overview => "角色状态与插件联动",
             ToolPage.Combat => "选敌、技能与输出循环",
             ToolPage.Support => "复活、治疗与队伍支援",
             ToolPage.Mobility => "寻路、站位与机制避险",
@@ -127,7 +126,7 @@ internal sealed partial class WindowManagerModule
             ToolPage.Input => "按键绑定与热键栏",
             ToolPage.Items => "比价、修理与装备管理",
             ToolPage.Languages => "界面语言和翻译选项",
-            ToolPage.Plugins => "安装、更新与重复功能",
+            ToolPage.Plugins => "安装、更新与兼容检查",
             ToolPage.HostSettings => "卫月与插件环境",
             ToolPage.Maintenance => "运行状态、性能与诊断",
             _ => "功能说明与操作方法",
@@ -200,14 +199,14 @@ internal sealed partial class WindowManagerModule
 
     // Session-only trail. Store keys, not draw callbacks, plugin rows or live window references.
     private readonly record struct Location(ToolPage Page, string? Header, int Tab, CenterTab Center,
-        bool Compatibility, bool Keys, string Query, bool Favorites, int HostGroup, string? HostFilter);
+        bool Keys, string Query, bool Favorites, int HostGroup, string? HostFilter);
     private List<Location>? trail;
     private Dictionary<ToolPage, string>? selections;
     private string? Selected => selections?.GetValueOrDefault(page);
 
     private void Remember()
     {
-        var here = new Location(page, Selected, windowTab, centerTab, showCompatibility,
+        var here = new Location(page, Selected, windowTab, centerTab,
             InputSettingsPage.ShowingKeys, search, favorites, hostGroup, hostFilter);
         trail ??= [];
         if (trail.Count > 0 && trail[^1] == here) return;
@@ -217,9 +216,8 @@ internal sealed partial class WindowManagerModule
 
     private void GoBack()
     {
-        if (favorites || search.Length != 0)
+        if (search.Length != 0)
         {
-            favorites = false;
             alternateSearch = !alternateSearch;
             search = "";
             destination = null;
@@ -240,15 +238,13 @@ internal sealed partial class WindowManagerModule
         hostFilter = last.HostFilter ?? "";
         if (last.Header != null) (selections ??= [])[page] = last.Header;
         if (page == ToolPage.Input) InputSettingsPage.Select(last.Keys ? InputSettingsPage.Keys : InputSettingsPage.Hotbar);
-        if (page == ToolPage.Plugins)
-        {
-            if (centerTab != last.Center) SelectCenterTab(last.Center);
-            showCompatibility = last.Compatibility;
-        }
+        if (page == ToolPage.Plugins && centerTab != last.Center) SelectCenterTab(last.Center);
     }
 
     private void Navigate(ToolPage next, ToolLink? link = null)
     {
+        // Appearance is a toolbar popup. Leave the current page and search intact underneath.
+        if (link?.Shortcut?.Appearance == true) { openAppearance = true; return; }
         if (link != null) next = link.Page;
         if (next != page || favorites || search.Length > 0 || link != null) Remember();
         review = null;
@@ -267,16 +263,13 @@ internal sealed partial class WindowManagerModule
         if (next == ToolPage.Input) InputSettingsPage.Select(link?.Topic);
         if (link == null) return;
         if (next == ToolPage.Plugins)
+            SelectCenterTab(link.Topic == MaintenanceHelpTopics.Launcher ? CenterTab.Launcher : CenterTab.Local);
+        if (link.Topic == MaintenanceHelpTopics.Overlaps)
         {
-            SelectCenterTab(link.Topic == MaintenanceHelpTopics.Launcher ? CenterTab.Launcher :
-                link.Topic == MaintenanceHelpTopics.Overlaps ? CenterTab.Health : CenterTab.Local);
-            if (link.Topic == MaintenanceHelpTopics.Overlaps)
-            {
-                showCompatibility = false;
-                overlapFilter = 0;
-                overlapSearch = "";
-                resetOverlapScroll = true;
-            }
+            overlapFilter = 0;
+            overlapSearch = "";
+            confirmPlugin = null;
+            resetOverlapScroll = true;
         }
         if (next == ToolPage.Windows) windowTab = link.WindowTab;
     }
@@ -316,7 +309,9 @@ internal sealed partial class WindowManagerModule
     private void DrawResults()
     {
         if (RefreshSearch()) ImGui.SetScrollY(0);
-        ToolboxUi.Section((favorites ? "我的收藏" : "搜索结果") + $"   {results.Length} 项");
+        var saved = ShowingFavorites;
+        if (saved && DrawSavedShortcuts()) return;
+        ToolboxUi.Section((saved ? "我的收藏" : "搜索结果") + $"   {results.Length} 项");
         foreach (var link in results)
         {
             ImGui.PushID(link.PathLabel);
@@ -338,7 +333,7 @@ internal sealed partial class WindowManagerModule
             }
             finally { ImGui.PopID(); ImGui.PopID(); }
         }
-        if (results.Length == 0) ImGui.TextWrapped(favorites
+        if (results.Length == 0) ImGui.TextWrapped(saved
             ? "点击设置旁的问号或搜索功能，选择「收藏」即可加入这里。"
             : "没有找到相关功能。可以试试「治疗」「身位」或「寻路」。");
     }
@@ -382,7 +377,6 @@ internal sealed partial class WindowManagerModule
         }
         switch (page)
         {
-            case ToolPage.Overview: DrawOverview(); break;
             case ToolPage.Combat:
             case ToolPage.Support:
             case ToolPage.Mobility:

@@ -34,7 +34,8 @@ internal sealed unsafe partial class AutoGearsetModule : IDisposable
     private sealed class Request(int index, long now)
     {
         internal readonly int Index = index;
-        internal readonly long Started = now;
+        internal long Started = now;
+        internal long PausedAt;
         internal long Earliest = now + 650;
         internal readonly uint[] Saved = new uint[Count], Live = new uint[Count];
         internal byte Job, Plate, Banner;
@@ -102,13 +103,39 @@ internal sealed unsafe partial class AutoGearsetModule : IDisposable
         }
     }
 
+    internal void CancelPending()
+    {
+        if (Interlocked.Exchange(ref pending, null) != null) Status = "已停止本次套装更新。";
+    }
+
+    private static bool WaitWhileBusy(Request work, bool busy, long now)
+    {
+        if (busy)
+        {
+            if (work.PausedAt == 0) work.PausedAt = now;
+            return true;
+        }
+        if (work.PausedAt != 0)
+        {
+            var duration = Math.Max(0, now - work.PausedAt);
+            work.Started += duration;
+            work.StableSince = now;
+            if (work.Sent > 0) work.Sent += duration;
+            if (work.LastSave > 0) work.LastSave += duration;
+            work.PausedAt = 0;
+            work.Earliest = now + 350;
+            return true;
+        }
+        return false;
+    }
+
     private void Update(IFramework _)
     {
         if (disposed || failed || framework.IsFrameworkUnloading) return;
         try
         {
-            if (!preferences.Current.AutoBestGearset || !client.IsLoggedIn || client.IsPvP || preferences.WaitForPreparation ||
-                condition[ConditionFlag.InCombat] || condition[ConditionFlag.BetweenAreas] ||
+            if (!preferences.Current.AutoBestGearset || !client.IsLoggedIn || client.IsPvP ||
+                condition[ConditionFlag.BetweenAreas] ||
                 condition[ConditionFlag.BetweenAreas51] || condition[ConditionFlag.LoggingOut] ||
                 objects.LocalPlayer is not { IsDead: false, Address: not 0 } player)
             {
@@ -127,6 +154,11 @@ internal sealed unsafe partial class AutoGearsetModule : IDisposable
             }
             if (Volatile.Read(ref pending) is not { } work) return;
             var now = Environment.TickCount64;
+            if (WaitWhileBusy(work, preferences.WaitForPreparation || condition[ConditionFlag.InCombat] || Busy(condition), now))
+            {
+                Status = "等待角色空闲，随后复核套装与穿戴状态。";
+                return;
+            }
             if (now - work.Started > 15_000)
             {
                 Finish(work, "确认超时，未确认套装更新。");
@@ -134,11 +166,6 @@ internal sealed unsafe partial class AutoGearsetModule : IDisposable
             }
             if (now < work.Earliest) return;
             work.Earliest = now + 80;
-            if (Busy(condition))
-            {
-                Finish(work, "角色无法更换装备，已停止。");
-                return;
-            }
             Step(work, player.ClassJob.RowId, (Character*)player.Address, now);
         }
         catch (Exception ex)

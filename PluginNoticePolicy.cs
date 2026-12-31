@@ -6,12 +6,13 @@ namespace LocalToolkit;
 internal enum PluginNeed
 {
     None = 0, Wrath = 1, Original = 2, Reborn = 4, Realm = 8, Vnav = 16, Daily = 32,
-    Duty = 64, Quest = 128, Dredgen = 256, Navex = 512, Solver = 1024,
+    Duty = 64, Quest = 128, Dredgen = 256, Navex = 512, Solver = 1024, Sparrow = 2048, Pathfinder = 4096,
     Positionals = Wrath | Solver,
     Boss = Original | Reborn,
     Rotation = Wrath | Boss,
     Healer = Wrath | Original,
-    Navigation = Navex | Vnav | Realm,
+    Travel = Pathfinder | Sparrow | Realm,
+    Navigation = Navex | Vnav | Sparrow | Realm,
     CastSource = Rotation | Duty | Quest,
 }
 
@@ -26,6 +27,8 @@ internal readonly record struct PluginNoticePolicy(PluginNeed Installed, PluginN
             "BossMod" => PluginNeed.Original,
             "BossModReborn" => PluginNeed.Reborn,
             "MappingTheRealm" => PluginNeed.Realm,
+            "Sparrow" => PluginNeed.Sparrow,
+            "TanLuZhe" => PluginNeed.Pathfinder,
             "Navex" => PluginNeed.Navex,
             "vnavmesh" => PluginNeed.Vnav,
             "DailyRoutines" => PluginNeed.Daily,
@@ -52,6 +55,9 @@ internal readonly record struct PluginNoticePolicy(PluginNeed Installed, PluginN
         PluginNeed.Original => "原版 BossMod",
         PluginNeed.Reborn => "BossMod Reborn",
         PluginNeed.Realm => "MappingTheRealm",
+        PluginNeed.Sparrow => "SPARROW",
+        PluginNeed.Pathfinder => "探路者",
+        PluginNeed.Travel => "探路者、SPARROW 或 MappingTheRealm",
         PluginNeed.Navex => "Navex",
         PluginNeed.Vnav => "vnavmesh",
         PluginNeed.Daily => "Daily Routines",
@@ -62,7 +68,7 @@ internal readonly record struct PluginNoticePolicy(PluginNeed Installed, PluginN
         // Recognise quest/duty submissions without suggesting those plugins as PvE rotations.
         PluginNeed.CastSource or PluginNeed.Rotation => "WrathCombo、原版 BossMod 或 BossMod Reborn",
         PluginNeed.Healer => "WrathCombo 或原版 BossMod",
-        PluginNeed.Navigation => "Navex、vnavmesh 或 MappingTheRealm",
+        PluginNeed.Navigation => "SPARROW、Navex、vnavmesh 或 MappingTheRealm",
         _ => throw new ArgumentOutOfRangeException(nameof(need)),
     };
 

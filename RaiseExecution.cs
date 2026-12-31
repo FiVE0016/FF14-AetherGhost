@@ -373,7 +373,9 @@ internal sealed unsafe class RaiseExecution : IDisposable
         sending = true;
         try
         {
-            var accepted = m->UseActionLocation(ActionType.Action, id, target, &pos, 0, 0);
+            var accepted = flow.Source is RaiseSource.Party or RaiseSource.Alliance
+                ? OwnedGameAction.Location(m,id,target,&pos)
+                : m->UseActionLocation(ActionType.Action, id, target, &pos, 0, 0);
             return Record(m, id, before, accepted);
         }
         finally { sending = false; dispatch = prior; }

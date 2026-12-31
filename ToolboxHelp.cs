@@ -521,7 +521,7 @@ internal static partial class ToolboxHelp
             "进入「PvE 战斗 → 收刀暂停」，勾选「收刀时暂停自动循环」。BossMod 自动移动可以单独设置。拔刀后按各插件的原设置继续。默认开启的「同小队成员攻击时同步参战」允许收刀时跟进本队攻击。手动移动、选敌、拔刀和放技能照常。",
             "开启手动目标优先后，手动锁定有效敌人可暂时解除收刀暂停。何时开始攻击由原循环的设置决定。",
             "用 AutoDuty 跑副本、等待进本、循环刷本，或用它的「移动／寻路」去兵营、旅馆、地图旗标等地点时，会跳过收刀暂停。",
-            "QST（Questionable）执行任务，或 MappingTheRealm、vnavmesh、Navex 正在算路或移动时，跳过收刀暂停。活动结束后按当前拔刀状态重新判断。仅加载插件或打开窗口时仍会正常检查武器。",
+            "QST（Questionable）执行任务，或 SPARROW、MappingTheRealm、vnavmesh、Navex 正在算路或移动时，跳过收刀暂停。活动结束后按当前拔刀状态重新判断。仅加载插件或打开窗口时仍会正常检查武器。",
             "游戏自动收刀也会触发这项功能。「PvE 战斗」页会显示当前是收刀暂停，还是有任务或路线在运行。",
             "「等待首次倒数」独立生效。以上操作即使能跳过收刀暂停，也不能结束倒数等待。",
         ],
@@ -571,26 +571,27 @@ internal static partial class ToolboxHelp
         [
             "点击侧栏底部的「轨道转移」、窄窗口顶部的地球图标，或输入 /agtravel 打开旅行页。可搜索、收藏已解锁的大水晶，按当前报价传送。组队时不会发起邀请队友的传送。不许付款时会拦截收费传送。",
             "在传送页按地区筛选大水晶，也能直达个人房屋、部队房屋和个人公寓。住宅只显示当前角色可用的报价。跨服页按原大区分组，服名与访问资格以游戏列表为准。",
+            "在「按址前往」选择服务器、主城与住宅区，填写区号（1–30）和房号（1–60）。例如 /agtravel house 太阳海岸 海都 1 31。地面骑乘时先下马，需要时先跨服，再经主城大水晶和住宅区小水晶前往门外。飞行中请先着陆，需已解锁相应传送。不会进屋。",
             "在「大国防联军」选择主城。前往所属军团的兵营时会尝试进门，其他军团停在门口。交军票只到人事负责人旁，不提交装备。",
-            "回旅馆可自动选择或指定目的地。需要支持进入客房的 MappingTheRealm。前往旗标沿用已有的坐骑与费用设置。",
-            "输入 /agworld 打开跨服。已在三大主城时，自动模式优先使用本城大水晶，其他区域默认前往海都。同城短途优先 Navex、其次 vnavmesh，50 米起优先 MTR 比较免费交通。没有 MTR 时可按旗标费用设置直达已解锁的大水晶，可能产生普通传送费。",
+            "回旅馆可自动选择或指定目的地。优先由探路者带路至前台，失败时改用 SPARROW。AETHER GHOST 核实接待员和菜单后办理入住。",
+            "输入 /agworld 打开跨服。优先使用探路者。使用原生交通时，自动模式在三大主城优先使用本城大水晶，其他区域默认前往海都。SPARROW 可通过已核实的免费出口步行换区。跨区沿用旗标费用设置，允许付费时可能消耗普通传送费。",
             "点击「收藏」后，可在「快捷键与热键栏 → 热键栏」把专属跨服按钮拖至空位。回原服按当前角色的原始服务器判断。只会复用相同宏或经本页授权创建个人宏。",
             "AETHER GHOST 自动识别 Daily 四列选服窗口或原生服务器列表，只选择本次目标。若已直接排队就等待游戏反馈，不再点击。战斗、手动移动、取消键或新的手动技能会让 AETHER GHOST 停止。游戏受理后可能仍会继续排队，取消排队请用原生界面。",
         ],
-        Commands: ["/agtravel", "/agtravel tp 水晶名", "/agtravel inn", "/agtravel flag", "/agtravel stop", "/windowfix travel", "/windowfix world", "/agworld 太阳海岸", "/agworld home", "/agworld stop"]);
+        Commands: ["/agtravel", "/agtravel house", "/agtravel tp 水晶名", "/agtravel inn", "/agtravel flag", "/agtravel stop", "/windowfix travel", "/windowfix world", "/agworld 太阳海岸", "/agworld home", "/agworld stop"]);
 
     internal static readonly HelpTopic Navigation = new(
         "统一寻路管理",
-        "查看 MappingTheRealm（MTR）、vnavmesh 和 Navex 的状态，为工具箱的视线接近选择引擎。",
+        "查看探路者、SPARROW、MappingTheRealm（MTR）、vnavmesh 和 Navex 的状态，为工具箱的视线接近选择引擎。",
         [
-            "前往旗标可从「快捷键与热键栏」拖出。在地图插旗后点击出发，再次点击或手动移动停止。面板、热键栏和 /agflag 共用旗标设置。",
-            "可跟随 MTR、随机骑乘或搜索已解锁的坐骑。已经骑乘时继续用当前坐骑，下次召唤时采用偏好。换角色后指定坐骑不可用时，本次随机。",
-            "最短耗时优先快，最低费用优先省钱，两者都可能自动消耗金币。不许付款会禁用大水晶传送、渡船和驿站等通道，没有免费路线就停止。",
-            "近距离和战斗接近优先 Navex，其次 vnavmesh，再用 MTR。旗标和大水晶从 50 米起优先 MTR。视线接近也可单独限定为仅使用 MTR 或 vnavmesh。",
-            "开始移动后不会切换到其他引擎。其他路线正在运行、暂停或状态不明时，自动接近和身位、群攻站位建议会让行。",
+            "前往旗标可从「快捷键与热键栏」拖出。面板、热键栏和 /agflag 共用一个开关，再按一次可停止行程和待恢复的路线。手动移动后自动续行。",
+            "使用 SPARROW 时可分别开关长途自动骑乘和飞行。已骑乘时沿用当前坐骑。可指定已解锁坐骑，自动选择或指定坐骑未解锁时用游戏坐骑轮盘。",
+            "最短耗时优先快，最低费用优先省钱，两者都可能自动消耗金币。不许付款时只走免费路线，AETHER GHOST 可使用零报价的普通大水晶。",
+            "自动接近优先 SPARROW，其次是 Navex、vnavmesh 和 MTR。也可限定为仅使用 MTR 或 vnavmesh。旗标优先使用探路者，由它选择坐骑和交通方式。组队、禁止付款或行程失败时改用 SPARROW 和游戏交通。",
+            "切换引擎前先确认原路线已释放。其他路线正在运行、暂停或状态不明时，自动接近和身位、群攻站位建议会让行。",
             "不接管第三方插件的路线。手动移动或点击停止会结束本次接近，仅取消能确认属于工具箱的路径。",
         ],
-        Scope: "引擎选择只影响 PvE 视线接近。只有一个引擎时使用该引擎。无 MTR 时可按费用策略传送至目标区域已解锁的大水晶并步行。",
+        Scope: "引擎选择只影响 PvE 视线接近。SPARROW 可步行换区，AETHER GHOST 可按费用设置传送到目标区域或相连区域的普通大水晶。",
         Commands: ["/agflag", "/agflag stop"]);
 
     internal static readonly HelpTopic BlockedSight = new(
@@ -759,9 +760,10 @@ internal static partial class ToolboxHelp
             MaintenanceHelpTopics.Cabinet, MaintenanceHelpTopics.CabinetModified,
         ]),
         ("插件汉化", [MaintenanceHelpTopics.Translations, .. MaintenanceHelpTopics.TranslationOptions.Values]),
-        ("插件中心", [MaintenanceHelpTopics.PluginCenter, MaintenanceHelpTopics.Launcher, MaintenanceHelpTopics.Overlaps]),
+        ("插件中心", [MaintenanceHelpTopics.PluginCenter, MaintenanceHelpTopics.Launcher]),
         ("卫月设置", [MaintenanceHelpTopics.HostSettings]),
         ("维护 · Daily Routines 兼容", [MaintenanceHelpTopics.DailyCompatibility]),
+        ("维护 · 重复功能与最近事件", [MaintenanceHelpTopics.Overlaps, MaintenanceHelpTopics.Activity]),
         ("维护 · 内存诊断", [MemoryHelpTopics.Diagnostics]),
         ("维护 · 启动、退出与闲置", [MaintenanceHelpTopics.Session, MaintenanceHelpTopics.ExitCountdown,
             MaintenanceHelpTopics.DeveloperModeNotice, MaintenanceHelpTopics.Idle]),
@@ -798,12 +800,12 @@ internal static partial class ToolboxHelp
             ImGui.TextUnformatted($"AETHER GHOST  {typeof(Plugin).Assembly.GetName().Version}");
             ImGui.TextWrapped("按设置页查找功能，展开说明后可点「前往设置」。上方可搜功能、职业、命令或拼音首字母，如输入 FH 查找复活。");
             ImGui.TextWrapped("点设置旁的「?」查看说明或收藏。用 /windowfix 打开 AETHER GHOST，用 /dredgen 打开 DREDGEN。");
-            if (ImGui.TreeNode("运行总览与常用功能"))
+            if (ImGui.TreeNode("我的收藏与界面外观"))
             {
                 try
                 {
-                    ImGui.TextWrapped("点击卡片标题进入详细设置，点击右侧开关切换。编辑常用时可按勾选顺序排列最多六项。欢迎页可在「外观」中预览或关闭。");
-                    ImGui.TextWrapped("插件联动仅显示加载情况。最近事件记录本次运行中的变化和开关请求，登出或切换角色时清空。");
+                    ImGui.TextWrapped("首次打开进入「我的收藏」。以前保存过常用功能时，可展开「自定义快捷项」查看或编辑。点击标题进入设置，右侧开关直接切换功能。");
+                    ImGui.TextWrapped("用顶部齿轮打开「外观」，可预览或关闭欢迎页，调整透明度和角色名显示。");
                     ImGui.TextWrapped("窗口组合、装备收纳和维护可单独使用。汉化与战斗协作需要对应插件已加载，实际接入状态请看各页提示。");
                 }
                 finally { ImGui.TreePop(); }

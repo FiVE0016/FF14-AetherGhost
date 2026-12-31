@@ -9,6 +9,18 @@ internal sealed partial class WindowManagerModule
     private List<ToolSections.Section>? visibleSections;
     private Action<List<ToolSections.Section>, bool>? directoryRenderer;
 
+    private void RegisterDiagnostics()
+    {
+        maintenance.Add("重复功能", DrawOverlaps);
+        maintenance.Add("最近事件", DrawStatusPanels);
+#if JOURNAL
+        maintenance.Add("故障回放", DrawJourneyCenter);
+#endif
+        maintenance.Add("内存诊断", () => MaintenancePanel.DrawMemoryDiagnostics(preferences));
+        maintenance.Add("窗口诊断", DrawWindowDiagnostics,
+            visible: () => error == null && manager is { Ready: true, Error: null });
+    }
+
     private void DrawDirectoryPage(Action? render)
     {
         if (render == null) { ImGui.TextWrapped("等待功能模块就绪。"); return; }

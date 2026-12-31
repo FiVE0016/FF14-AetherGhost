@@ -7,7 +7,7 @@ internal sealed partial class WindowManagerModule
     // Extra destinations have no separate help article. Keep them out of the
     // manual and the persistent favorites registry. Never index a live plugin or a draft.
     internal sealed record SearchShortcut(int? Window = null, CenterTab? Center = null,
-        bool Compatibility = false, int? Group = null, string Filter = "", bool Appearance = false);
+        int? Group = null, string Filter = "", bool Appearance = false);
 
     private static class SearchIndex
     {
@@ -21,7 +21,7 @@ internal sealed partial class WindowManagerModule
 
             void Add(ToolPage page, string title, string path, string aliases, SearchShortcut route)
             {
-                var label = MenuTitle(page) + (path.Length > 0 ? "  /  " + path : "");
+                var label = (route.Appearance ? "顶部工具栏" : MenuTitle(page)) + (path.Length > 0 ? "  /  " + path : "");
                 var link = new ToolLink(new(title, "", []), label, page, route.Window ?? 0, null)
                     { PathLabel = label, Shortcut = route };
                 rows.Add((link, FeatureSearch.Index(title, label, aliases)));
@@ -31,14 +31,9 @@ internal sealed partial class WindowManagerModule
             {
                 if (item is not { } page || rows.Any(row =>
                     row.Item1.Page == page && row.Item1.Topic.Title == MenuTitle(page))) continue;
-                Add(page, MenuTitle(page), "", page switch
-                {
-                    ToolPage.Overview => "首页 概览",
-                    ToolPage.Manual => "操作手册 指南 帮助",
-                    _ => "",
-                }, new());
+                Add(page, MenuTitle(page), "", page == ToolPage.Manual ? "操作手册 指南 帮助" : "", new());
             }
-            Add(ToolPage.Overview, "AETHER GHOST 外观", "外观", "界面透明度 欢迎页 开屏 接管系统菜单", new(Appearance: true));
+            Add(ToolPage.Maintenance, "AETHER GHOST 外观", "外观", "界面透明度 欢迎页 开屏 接管系统菜单", new(Appearance: true));
             for (var i = 0; i < WindowTabs.Length; i++)
                 Add(ToolPage.Windows, WindowTabs[i], "", i == 4 ? "窗口来源 屏幕外 离屏 复位 雷达 BMR 悬浮窗 特殊图层" : "", new(Window: i));
             foreach (var tab in Enum.GetValues<CenterTab>())
@@ -53,7 +48,7 @@ internal sealed partial class WindowManagerModule
                     _ => "",
                 }, new(Center: tab));
             }
-            Add(ToolPage.Plugins, "插件兼容", "诊断", "加载异常 兼容性", new(Center: CenterTab.Health, Compatibility: true));
+            Add(ToolPage.Plugins, "插件兼容", "诊断", "加载异常 兼容性", new(Center: CenterTab.Health));
             for (var i = 0; i < HostSettings.Groups.Length; i++)
             {
                 var group = HostSettings.Groups[i];
@@ -74,8 +69,8 @@ internal sealed partial class WindowManagerModule
 
     private bool RefreshSearch()
     {
-        var key = favorites ? null : search.Trim();
-        var saved = favorites ? preferences?.Current.FavoriteTools : null;
+        var key = ShowingFavorites ? null : search.Trim();
+        var saved = key == null ? preferences?.Current.FavoriteTools : null;
         if (key == lastQuery && ReferenceEquals(saved, lastFavorites) && results != null) return false;
         results = key == null
             ? ToolLink.All.Where(x => IsFavorite(saved, x.Topic)).ToArray()
@@ -87,7 +82,7 @@ internal sealed partial class WindowManagerModule
 
     private void OpenFirstResult()
     {
-        if (favorites || string.IsNullOrWhiteSpace(search)) return;
+        if (string.IsNullOrWhiteSpace(search)) return;
         RefreshSearch();
         if (results.Length > 0) Navigate(results[0].Page, results[0]);
     }
@@ -95,17 +90,12 @@ internal sealed partial class WindowManagerModule
     private void OpenSearchShortcut(SearchShortcut route)
     {
         if (route.Window is { } tab) windowTab = tab;
-        if (route.Center is { } centerPage)
-        {
-            SelectCenterTab(centerPage);
-            showCompatibility = route.Compatibility;
-        }
+        if (route.Center is { } centerPage) SelectCenterTab(centerPage);
         if (route.Group is { } group)
         {
             hostGroup = group;
             hostFilter = route.Filter;
         }
-        if (route.Appearance) openAppearance = true;
         if (page == ToolPage.Manual) destination = null;
     }
 }

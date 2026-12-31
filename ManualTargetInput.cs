@@ -57,6 +57,8 @@ internal sealed unsafe class ManualTargetInput : IDisposable
     private readonly Action<TargetBorrower, ulong>? borrowedChanged;
     private readonly Func<bool>? canAcceptNativeClear;
     internal Func<ulong, bool>? CanUseTravelTarget { get; init; }
+    internal Func<ulong, ulong, bool>? FieldTargetWrite { get; init; }
+    internal Func<bool>? CanWriteFieldTarget { get; init; }
     private readonly Hook<TargetSystem.Delegates.SetHardTarget> setter;
     private readonly Hook<TargetSystem.Delegates.HandleTargetingKeybinds> keybinds;
     private readonly Hook<ProcessWorldTargetSelection>? worldSelection;
@@ -235,10 +237,18 @@ internal sealed unsafe class ManualTargetInput : IDisposable
         var borrower = TargetBorrower.None;
         try
         {
-            if (!disposed && automationPaused?.Invoke() == true && system != null && system == TargetSystem.Instance() &&
-                target != system->GetHardTarget() && IsAutomaticTargetWrite())
+            // A confirmed WAYFINDER handoff is scoped to the synchronous
+            // setter. Do not unlock a rotation or change manual lock state.
+            var changing = !disposed && system != null && system == TargetSystem.Instance() && target != system->GetHardTarget();
+            var field = changing && framework.IsInFrameworkUpdateThread && IsFieldTargetWrite(system, target);
+            if (field)
+            {
+                try { if (CanWriteFieldTarget?.Invoke() != true) return false; }
+                catch (Exception error) { Warn(error); return false; }
+            }
+            if (!field && changing && automationPaused?.Invoke() == true && IsAutomaticTargetWrite())
                 return false;
-            if (Capture(system))
+            if (!field && Capture(system))
             {
                 requested = Id(target);
                 var current = Id(system->GetHardTarget());
@@ -431,6 +441,24 @@ internal sealed unsafe class ManualTargetInput : IDisposable
             ? owner : TargetBorrower.None;
     }
 
+    private bool IsFieldTargetWrite(TargetSystem* system, GameObject* target)
+    {
+        if (pluginInterface == null || FieldTargetWrite == null) return false;
+        try
+        {
+            if (!FieldTargetWrite(Id(system->GetHardTarget()), Id(target))) return false;
+            foreach (var frame in new StackTrace(false).GetFrames())
+            {
+                var method = frame.GetMethod();
+                if (method?.DeclaringType is not { FullName: "Wayfinder.Plugin" } caller ||
+                    method.Name != "WriteFieldTarget") continue;
+                return pluginInterface.GetPlugin(caller.Assembly) is { IsLoaded: true, InternalName: "Wayfinder" };
+            }
+        }
+        catch (Exception error) { Warn(error); }
+        return false;
+    }
+
     private static bool IsAutomaticTargetWrite()
     {
         foreach (var frame in new StackTrace(false).GetFrames())
@@ -440,7 +468,7 @@ internal sealed unsafe class ManualTargetInput : IDisposable
             if (type?.FullName is not { } name) continue;
             switch (type.Assembly.GetName().Name)
             {
-                case "Wayfinder" when name == "Wayfinder.Plugin" && method!.Name is "BindFieldTarget" or "ResetCombat":
+                case "Wayfinder" when name == "Wayfinder.Plugin" && method!.Name is "WriteFieldTarget" or "BindFieldTarget" or "ResetCombat":
                 case "RotationSolver" when name == "RotationSolver.Commands.RSCommands" &&
                     method!.Name is "DoAction" or "SetTargetWithDelay" or "UpdateTargetFromNextAction" or "SwitchTargetForAction":
                 case "WrathCombo" when name.StartsWith("WrathCombo.AutoRotation.AutoRotationController", StringComparison.Ordinal):

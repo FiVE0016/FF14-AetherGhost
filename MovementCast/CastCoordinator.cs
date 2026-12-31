@@ -202,7 +202,8 @@ internal sealed unsafe class CastCoordinator : IDisposable
             return submitted;
         }
         // Yield to recent button and macro requests without touching their queue.
-        if (!RaiseWrath.InRotation && mode is ActionManager.UseActionMode.None or ActionManager.UseActionMode.Macro)
+        if (!RaiseWrath.InRotation && (mode==ActionManager.UseActionMode.Macro ||
+            mode==ActionManager.UseActionMode.None && PluginActionScope.Match((uint)type,id)==null))
             LastInput = Environment.TickCount64;
         var opened = false;
         try

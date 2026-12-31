@@ -111,11 +111,7 @@ internal sealed partial class WindowManagerModule
             var tab = (CenterTab)i;
             var label = CenterTabs[i];
             if (tab == CenterTab.Updates && index.Updates.Length != 0) label += " " + index.Updates.Length;
-            if (tab == CenterTab.Health)
-            {
-                var count = index.Health.Length + (overlap?.Last?.Rows.Count(x => x.Verified && x.Rule.Kind == OverlapKind.Both) ?? 0);
-                if (count > 0) label += " " + count;
-            }
+            if (tab == CenterTab.Health && index.Health.Length != 0) label += " " + index.Health.Length;
             if (i > 0) ToolboxHelp.SameLineIfFits(ImGui.CalcTextSize(label).X + ImGui.GetStyle().FramePadding.X * 2);
             if (ToolboxUi.Tab(label, tab == centerTab)) SelectCenterTab(tab);
         }
@@ -131,7 +127,6 @@ internal sealed partial class WindowManagerModule
         }
         if (centerTab == CenterTab.Launcher) { DrawLauncher(); return; }
         if (launcherError != null) ImGui.TextWrapped(launcherError);
-        if (centerTab == CenterTab.Health && DrawOverlapTab(index)) return;
         if (index.Catalog.Warning != null) ImGui.TextWrapped(index.Catalog.Warning);
         if (centerTab == CenterTab.Repositories) { DrawRepositories(index); return; }
 
@@ -178,8 +173,8 @@ internal sealed partial class WindowManagerModule
         }
         if (centerTab == CenterTab.Health)
         {
-            ImGui.TextWrapped("检查 API、加载异常、重复实例、两版 BossMod 和 QST 16 的已知依赖。");
-            if (index.Local.Count(r => (r.Id is "Navex" or "vnavmesh" or "MappingTheRealm") && r.Plugin?.IsLoaded == true) > 1)
+            ImGui.TextWrapped("插件兼容检查涵盖 API、加载异常、重复实例、两版 BossMod 和 QST 16 的已知依赖。");
+            if (index.Local.Count(r => (r.Id is "Sparrow" or "Navex" or "vnavmesh" or "MappingTheRealm") && r.Plugin?.IsLoaded == true) > 1)
             {
                 if (ImGui.SmallButton("统一寻路管理")) GoToTopic(ToolboxHelp.Navigation);
                 ToolboxHelp.SameLineIfFits(f * 11);
