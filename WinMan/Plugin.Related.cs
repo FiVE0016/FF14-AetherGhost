@@ -74,7 +74,6 @@ internal sealed partial class WindowManagerModule
             ["身位诊断"] = new("实战记录与复盘", Side, Range),
             ["插件图标"] = new("图标补齐与重读", Plugins, Repos),
             ["插件仓库"] = new("失败重试", Plugins, Icons),
-            ["Daily Routines 兼容"] = new("模块兼容与接入", Health, Plugins),
             ["启动与退出"] = new("开屏 · 开发提示 · 退出", Bind, Health),
             ["防挂机登出"] = new("闲置与登出", Health, Bind),
             ["分队号令栏"] = new("自动隐藏号令栏", Hud, Health),

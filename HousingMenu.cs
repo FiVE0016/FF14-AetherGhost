@@ -129,7 +129,7 @@ internal sealed unsafe class HousingMenu(IGameGui gui, IObjectTable objects, IPl
 
     private static readonly string[] ForeignWindows =
         ["Talk", "SelectOk", "SelectIconString", "Request", "ContentsFinderConfirm", "WorldTravelSelect",
-         "DRFastWorldTravel", "TelepotTown"];
+         "TelepotTown"];
     private static readonly string[] SingleWindows = ["SelectYesno", "SelectString", "HousingSelectBlock"];
     private string? Conflict()
     {

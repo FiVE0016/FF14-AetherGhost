@@ -6,31 +6,6 @@ namespace LocalToolkit.WinMan;
 // never return or log a path, profile, character, credential, or the input document.
 internal static class OverlapSnapshot
 {
-    // ModuleIDs from the installed CN Daily Routines assembly. Missing values are unknown.
-    private static readonly (string Name, string Id)[] DailyModules =
-    [
-        ("AutoEnableAttack", "m_d987c0fe"), ("AutoCastMovementLock", "m_e50c5459"),
-        ("AutoCancelCast", "m_6dc88d08"), ("AutoPeloton", "m_60985613"),
-        ("AutoActionAlignCamera", "m_088abd57"), ("AutoLucidDreaming", "m_d6208adc"),
-        ("AutoManageInterruptAction", "m_35a332c6"), ("AutoReplaceLowBlowWithInterject", "m_2e1cccdd"),
-        ("AutoQTE", "m_47dd722e"), ("AutoRepair", "m_4a4d14f4"),
-        ("AutoSnipeQuest", "m_29ce6559"), ("AutoQuestAccept", "m_8c0ee7c9"),
-        ("AutoQuestComplete", "m_b781f96a"), ("AutoRequestItemSubmit", "m_e7abd129"),
-        ("AutoGlamourDresser", "m_b5d7022d"), ("AutoStoreToCabinet", "m_d864c985"),
-        ("AutoOpenTreasures", "m_1ce0cd31"), ("AutoOpenNeedGreed", "m_6db24099"),
-        ("AutoTankStance", "m_92fd8079"), ("InstantLogout", "m_43483e8d"),
-        ("AutoTalkSkip", "m_3bfdc4dd"), ("AutoCutsceneSkip", "m_166f835b"),
-        ("AutoRedirectActionTarget", "m_5b4a92f9"), ("HealerHelper", "m_85105220"),
-        ("m_90eee9a4", "m_90eee9a4"), ("m_c3e0d37c", "m_c3e0d37c"),
-    ];
-
-    internal static string? DailyKey(string key)
-    {
-        foreach (var (name, id) in DailyModules)
-            if (key == name) return id;
-        return null;
-    }
-
     // WrathCombo.Combos.Preset 1.0.4.29. Each entry includes the parent combo, not
     // just a checkbox left behind by a job whose parent preset is now disabled.
     internal static readonly (int Parent, int Preset)[] Lucid =
@@ -98,19 +73,6 @@ internal static class OverlapSnapshot
             }
         }
 
-        static void Daily(JsonElement root, Action<string, bool?> add, bool legacy)
-        {
-            add("SkipLogo", Flag(root, "SkipLogo"));
-            add("PreventAFK", Flag(root, "PreventAFK"));
-            var modules = Field(root, "ModuleEnabled");
-            foreach (var (name, id) in DailyModules)
-            {
-                if (!legacy && name is "HealerHelper" or "AutoRedirectActionTarget") continue;
-                add(name, Flag(modules, id));
-            }
-        }
-        Source("DailyRoutines", "2.3.3.1", (root, add) => Daily(root, add, true));
-        Source("DailyRoutines", "2.3.4.2", (root, add) => Daily(root, add, false));
         // Both inspected builds use Nodes -> config key -> Values and the
         // same eight boolean fields. Other builds remain unknown.
         static void Reborn(JsonElement root, Action<string, bool?> add)

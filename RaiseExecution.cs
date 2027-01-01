@@ -201,7 +201,7 @@ internal sealed unsafe class RaiseExecution : IDisposable
         var prefer = RaisePolicy.Preference(prefs.Current) == true;
         var prepare = !active && prefer && m->GetActionStatus(ActionType.Action, Swift, player.GameObjectId) == 0;
         if (!RaisePolicy.PartyInstant(job, active, prefer, prepare) ||
-            active && DailyTiming.GetAdjustedCastTime(ActionType.Action, spell, applyProcs: true) != 0) return false;
+            active && ActionManager.GetAdjustedCastTime(ActionType.Action, spell, true) != 0) return false;
         var candidate = selection.PartyTarget(spell, supportOnly, flow, now, out var transient);
         if (candidate == 0 || manualQueue.Pending() || transient && !RaiseTargets.EndingRecast(m, spell)) return false;
         if (YieldToEvade?.Invoke() == true) return false;
@@ -414,7 +414,7 @@ internal sealed unsafe class RaiseExecution : IDisposable
     {
         if (!prefs.Current.InstantRaiseOnly && flow.Source != RaiseSource.Party) return true;
         var fresh = HasFreshInstant(player);
-        var cast = DailyTiming.GetAdjustedCastTime(ActionType.Action, spell, applyProcs: true);
+        var cast = ActionManager.GetAdjustedCastTime(ActionType.Action, spell, true);
         return RaisePolicy.MaySubmit(true, spell, fresh, cast) ||
             Fail($"仅瞬发复活，未确认可瞬发（有效状态 {fresh}，调整咏唱 {cast} 毫秒）");
     }
@@ -474,7 +474,7 @@ internal sealed unsafe class RaiseExecution : IDisposable
             {
                 if (localId != 0 || flow.Active) Reset();
                 rejected.Dispose();
-                if (pluginsReady && (prefs.Current.ManualActionPriority || prefs.Current.GuardAutomaticStance)) manualQueue.Refresh(now);
+                if (pluginsReady && prefs.Current.ManualActionPriority) manualQueue.Refresh(now);
                 else manualQueue.Dispose();
                 return;
             }

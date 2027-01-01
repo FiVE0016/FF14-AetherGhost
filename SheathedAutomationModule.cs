@@ -10,7 +10,6 @@ internal sealed unsafe partial class SheathedAutomationModule : IDisposable
 {
     private enum State { Disabled, Countdown, WaitingForPlayer, WaitingForAutoDuty, AutoDuty, DutyNavigation, Quest, FieldCombat, Navigation, Drawn, ManualTarget, PartyAttack, Paused }
 
-    private readonly DailyStartup daily;
     private readonly ToolboxPreferences preferences;
     private readonly IFramework framework;
     private readonly IClientState client;
@@ -31,11 +30,10 @@ internal sealed unsafe partial class SheathedAutomationModule : IDisposable
     private State? previous;
     private long nextWarning;
 
-    internal SheathedAutomationModule(DailyStartup daily, IDalamudPluginInterface pi, ToolboxPreferences preferences, IFramework framework,
+    internal SheathedAutomationModule(IDalamudPluginInterface pi, ToolboxPreferences preferences, IFramework framework,
         IClientState client, ICondition condition, IObjectTable objects, IPluginLog log, NavigationManager? navigation,
         Func<bool>? hasManualAttackTarget = null, Func<bool>? guardedWrath = null)
     {
-        this.daily = daily;
         this.preferences = preferences;
         this.framework = framework;
         this.client = client;
@@ -147,7 +145,7 @@ internal sealed unsafe partial class SheathedAutomationModule : IDisposable
 
     private void Update(IFramework _)
     {
-        if (disposed || !daily.Ready) return;
+        if (disposed) return;
         try
         {
             movement.Update(Environment.TickCount64, navigation?.Poll().Active == true, Running(fieldCombat));

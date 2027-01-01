@@ -20,8 +20,6 @@ internal sealed unsafe partial class DockManager
     private readonly IRenderDispatcher dispatcher;
     private readonly WindowCloseBridge? windowClose;
     private readonly BossRadarTabTitle? bossRadarTitle;
-    internal string DutyName { get; set; } = DutyGuideTitle.Fallback;
-    private string? lastGuideTitle;
     private readonly ImGuiContextHookCallback beforeCallback;
     private readonly ImGuiContextHookCallback afterCallback;
     private readonly ImGuiContextHookCallback endCallback;
@@ -783,17 +781,7 @@ internal sealed unsafe partial class DockManager
             if (window.Handle == null) continue;
             var tooltip = MemberTitle(member);
             var caption = tooltip;
-            if (DutyGuideTitle.Matches(member.NativeName))
-            {
-                caption = tooltip + DutyGuideTitle.WindowId;
-                if (lastGuideTitle != tooltip)
-                {
-                    lastGuideTitle = tooltip;
-                    if (tooltip != DutyGuideTitle.Fallback)
-                        log.Information("[窗口管理] 已按当前副本名称绘制 Daily 副本提示标签。");
-                }
-            }
-            else if (member.LiveName.EndsWith(AiWindowId, StringComparison.OrdinalIgnoreCase))
+            if (member.LiveName.EndsWith(AiWindowId, StringComparison.OrdinalIgnoreCase))
             {
                 tooltip = ResolveAiTabCaption(member.LiveName, caption);
                 caption = tooltip + AiWindowId;
@@ -1266,11 +1254,10 @@ internal sealed unsafe partial class DockManager
     }
 
     internal string MemberTitle(ManagedMember member) =>
-        DutyGuideTitle.Matches(member.NativeName) ? DutyName : DefaultTitle(member);
+        DefaultTitle(member);
 
     internal static string DefaultTitle(ManagedMember member)
     {
-        if (DutyGuideTitle.Matches(member.NativeName)) return DutyGuideTitle.Fallback;
         var title = member.LiveName.Split("###", 2, StringSplitOptions.None)[0].Trim();
         return title.Length > 0 ? title : member.LiveName;
     }
@@ -1518,7 +1505,7 @@ internal sealed unsafe partial class DockManager
             if (!CanManage(window)) continue;
             if (config.Groups.Any(g => g.Members.Any(m => m.WindowId == window.ID))) continue;
             var name = Name(window);
-            var title = DutyGuideTitle.Matches(name) ? DutyName : name.Split("##", 2, StringSplitOptions.None)[0];
+            var title = name.Split("##", 2, StringSplitOptions.None)[0];
             if (string.IsNullOrWhiteSpace(title)) continue;
             var tabs = window.DockNode.Handle == null ? 1 : window.DockNode.Windows.Size;
             result.Add(new WindowCandidate(window.ID, name, title, tabs));

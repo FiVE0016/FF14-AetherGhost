@@ -22,7 +22,6 @@ internal sealed unsafe partial class SmartEvadeModule : IDisposable
     private readonly SheathedAutomationModule automation;
     private readonly CliffGuardModule cliff;
     private readonly WrathTankTargetAdapter wrath;
-    private readonly DailyStartup daily;
     private readonly Func<bool> idle;
     private WeakReference<Assembly>? source;
     private long planAt, consumed, nextPoll, manualUntil, nextAction, nextLog, nextError, nextReady;
@@ -40,7 +39,7 @@ internal sealed unsafe partial class SmartEvadeModule : IDisposable
     internal SmartEvadeModule(ToolboxPreferences preferences, IFramework framework, IClientState client,
         ICondition condition, IObjectTable objects, ITargetManager targets, IPartyList party, IPluginLog log,
         TargetPriorityModule priority, SheathedAutomationModule automation, CliffGuardModule cliff,
-        WrathTankTargetAdapter wrath, DailyStartup daily, Func<bool> idle)
+        WrathTankTargetAdapter wrath, Func<bool> idle)
     {
         this.preferences = preferences;
         this.framework = framework;
@@ -54,7 +53,6 @@ internal sealed unsafe partial class SmartEvadeModule : IDisposable
         this.automation = automation;
         this.cliff = cliff;
         this.wrath = wrath;
-        this.daily = daily;
         this.idle = idle;
         framework.Update += Update;
         var c = preferences.Current;
@@ -135,7 +133,7 @@ internal sealed unsafe partial class SmartEvadeModule : IDisposable
                 condition[ConditionFlag.BetweenAreas51] || condition[ConditionFlag.LoggingOut] ||
                 condition[ConditionFlag.WatchingCutscene] || condition[ConditionFlag.WatchingCutscene78] ||
                 condition[ConditionFlag.OccupiedInCutSceneEvent] || condition[ConditionFlag.Mounted] ||
-                condition[ConditionFlag.RidingPillion] || !daily.Ready || daily.Maintenance ||
+                condition[ConditionFlag.RidingPillion] ||
                 objects.LocalPlayer is not { Address: not 0, IsDead: false, CurrentHp: > 0, ClassJob.IsValid: true } me ||
                 !EvadeJobs.Supported(me.ClassJob.RowId))
             {

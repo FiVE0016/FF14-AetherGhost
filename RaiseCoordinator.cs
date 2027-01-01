@@ -7,8 +7,6 @@ internal sealed class RaiseCoordinator(IDalamudPluginInterface pi, IPluginLog lo
 {
     private readonly RaiseWrath wrath = new(pi, log);
     private readonly RaiseBossMod boss = new(pi, log);
-    private readonly WinMan.DailyFeatureAccess daily = new(pi);
-    internal string DailyStatus { get; private set; } = "等待检查 Daily 的复活重定向。";
     private long nextRead, nextBossRead;
     private bool? applied;
     private string? warning;
@@ -44,18 +42,6 @@ internal sealed class RaiseCoordinator(IDalamudPluginInterface pi, IPluginLog lo
         if (prefer.HasValue) c.ReserveRaiseSwiftcast = !prefer.Value;
     });
 
-    internal void OpenDailySettings()
-    {
-        try
-        {
-            var plugin = pi.InstalledPlugins.FirstOrDefault(p => p.InternalName == "DailyRoutines" && p.IsLoaded);
-            if (plugin == null) { saveError = "Daily Routines 未加载。"; return; }
-            plugin.OpenConfigUi();
-            saveError = null;
-        }
-        catch (Exception error) { saveError = $"无法打开 Daily 设置。{DiagnosticPrivacy.Error(error)}"; }
-    }
-
     internal void Follow(string key) => Change(c => RaisePolicy.Follow(c, key));
 
     internal void Change(Action<Configuration> edit)
@@ -89,9 +75,6 @@ internal sealed class RaiseCoordinator(IDalamudPluginInterface pi, IPluginLog lo
             if (modeChanged || now >= nextBossRead)
             {
                 nextBossRead = now + 2500;
-                var status = daily.RaiseStatus();
-                if (DailyStatus != status) log.Information("[复活管理] {Daily}", status);
-                DailyStatus = status;
                 bossSettings = Read("BossMod", boss.Poll);
             }
             observed = [.. wr, .. bossSettings];

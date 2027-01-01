@@ -104,7 +104,8 @@ internal static class TankHealBossTests
         hints.GetType().GetMethod("SetNoHealDuration")!.Invoke(hints, [tank, DateTime.MinValue.AddSeconds(4)]);
         check(apply(5, healer, tank) == 4, "retain mechanic restrictions when lifting a longer invulnerability");
 
-        var harmony = Assembly.Load("0Harmony");
+        var harmony = (Assembly)toolkit.GetType("LocalToolkit.TargetHarmonyPatch", true)!
+            .GetMethod("LoadVerifiedHarmony", Static)!.Invoke(null, null)!;
         var inspect = harmony.GetType("HarmonyLib.PatchProcessor")!.GetMethod("GetCurrentInstructions",
             [typeof(MethodBase), typeof(int), typeof(ILGenerator)])!;
         var input = inspect.Invoke(null, [original, 0, null])!;

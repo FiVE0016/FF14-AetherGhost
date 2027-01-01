@@ -15,6 +15,6 @@ internal static unsafe class CastTiming
         // Swiftcast, Dualcast and job-specific procs can make a normally hard-cast action instant.
         // Wrath uses IDs from one million for its private hotbar actions and item proxies.
         // If one did not resolve into a client action, leave its normal handling alone.
-        return id is 0 or >= 1_000_000 ? 0 : DailyTiming.GetAdjustedCastTime(type, id, applyProcs: true);
+        return id is 0 or >= 1_000_000 ? 0 : ActionManager.GetAdjustedCastTime(type, id, true);
     }
 }

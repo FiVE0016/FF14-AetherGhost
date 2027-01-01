@@ -11,7 +11,7 @@ using Lumina.Excel.Sheets;
 
 namespace LocalToolkit;
 
-internal enum CrystalPage { None, Root, District, Ward, WorldList, Daily }
+internal enum CrystalPage { None, Root, District, Ward, WorldList }
 internal enum DepartureStep { Waiting, Ready, Reuse, Stopped }
 
 // This stage runs only between an explicit departure and the first travel action.
@@ -28,7 +28,6 @@ internal sealed class DepartureSweep(long start)
         {
             "HousingSelectBlock" when housing => CrystalPage.Ward,
             "WorldTravelSelect" when !housing => CrystalPage.WorldList,
-            "DRFastWorldTravel" when !housing => CrystalPage.Daily,
             "SelectString" when root == 1 && district == 0 => CrystalPage.Root,
             "SelectString" when housing && root == 0 && district == 1 => CrystalPage.District,
             _ => CrystalPage.None
@@ -90,7 +89,7 @@ internal sealed unsafe partial class WorldVisitMenu
     [
         "SelectYesno", "Request", "Trade", "SelectOk", "JournalAccept", "JournalResult",
         "SelectIconString", "Shop", "InclusionShop", "ShopExchangeCurrency", "ShopExchangeItem",
-        "TelepotTown", "HousingSelectBlock", "WorldTravelSelect", DailyList, "SelectString", "Talk"
+        "TelepotTown", "HousingSelectBlock", "WorldTravelSelect", "SelectString", "Talk"
     ];
 
     // An object can lose IsTargetable while its own event is active.

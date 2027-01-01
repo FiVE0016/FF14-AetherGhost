@@ -43,7 +43,6 @@ internal sealed partial class PluginTranslationManager : IDisposable
         internal bool Recheck;
     }
 
-    private readonly DailyStartup daily;
     private readonly IDalamudPluginInterface pi;
     private readonly IPluginLog log;
     private readonly IFramework framework;
@@ -52,9 +51,8 @@ internal sealed partial class PluginTranslationManager : IDisposable
     private long nextCheck;
     private bool disposed;
 
-    internal PluginTranslationManager(DailyStartup daily, ToolboxPreferences preferences, IDalamudPluginInterface pi, IFramework framework, IPluginLog log)
+    internal PluginTranslationManager(ToolboxPreferences preferences, IDalamudPluginInterface pi, IFramework framework, IPluginLog log)
     {
-        this.daily = daily;
         this.pi = pi;
         this.log = log;
         this.framework = framework;
@@ -79,7 +77,6 @@ internal sealed partial class PluginTranslationManager : IDisposable
             new("Lifestream", "Lifestream", Kind.Reserved),
             new("Automaton", "Automaton / CBT", Kind.Reserved),
             new("DalamudActCompat", "DalamudActCompat", Kind.Reserved),
-            new("DailyRoutines", "Daily Routines", Kind.Reserved),
         ];
         framework.Update += Update;
     }
@@ -121,7 +118,6 @@ internal sealed partial class PluginTranslationManager : IDisposable
         Assembly[]? assemblies = null;
         foreach (var entry in entries)
         {
-            if (entry.Category == Kind.Interface && !daily.Ready) continue;
             if (entry.Attach == null || (!scan && entry.Translation?.Pending != true)) continue;
             try
             {

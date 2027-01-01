@@ -18,7 +18,6 @@ internal sealed class TargetPriorityModule : IDisposable
     private const uint CannotSpecifyTarget = 563;
     private const ulong GameDefaultActionTarget = 0xE0000000;
     private const ulong BlockedActionTarget = ulong.MaxValue;
-    private readonly DailyStartup daily;
     private readonly ToolboxPreferences preferences;
     private readonly ICommandManager commands;
     private readonly IFramework framework;
@@ -69,7 +68,7 @@ internal sealed class TargetPriorityModule : IDisposable
     private long nextWarning;
     private long nextRestore;
 
-    internal TargetPriorityModule(DailyStartup daily, IDalamudPluginInterface pi, ToolboxPreferences preferences, IGameInteropProvider interop,
+    internal TargetPriorityModule(IDalamudPluginInterface pi, ToolboxPreferences preferences, IGameInteropProvider interop,
         ICommandManager commands, IFramework framework, IClientState client, ICondition condition,
         IObjectTable objects, ITargetManager targets, IDataManager data, IChatGui chat, IPluginLog log, IAddonLifecycle lifecycle, ISigScanner scanner,
         PartySupport partySupport, Func<bool> automationPaused, Func<bool> castCoordinationEnabled, Func<uint, bool> delayBossAction,
@@ -79,7 +78,6 @@ internal sealed class TargetPriorityModule : IDisposable
         Func<uint, ulong, bool>? allowFinalWrathAttack = null, Func<ulong, bool>? excludeEnemy = null,
         Func<uint, bool>? delayWrathAction = null)
     {
-        this.daily = daily;
         this.preferences = preferences;
         this.commands = commands;
         this.framework = framework;
@@ -467,21 +465,13 @@ internal sealed class TargetPriorityModule : IDisposable
                 journalBorrower = TargetBorrower.None;
             }
 #endif
-            var ready = daily.Ready;
             var config = preferences.Current;
             // Hand the BossMod target writer to DREDGEN only in PvP.
             if (pvp && bossTarget.Ready) bossTarget.Dispose();
             var leavingPvp = wasPvp && !pvp;
             wasPvp = pvp;
-            loginFollow.Update(config.BossFollowSelfOnLogin, loggedIn, ready && !pvp && !preferences.WaitForPreparation && client.TerritoryType != 0 &&
+            loginFollow.Update(config.BossFollowSelfOnLogin, loggedIn, !pvp && !preferences.WaitForPreparation && client.TerritoryType != 0 &&
                 !condition[ConditionFlag.BetweenAreas] && !condition[ConditionFlag.BetweenAreas51]);
-            if (!ready)
-            {
-                RangeEvidence.Reset();
-                autoAttack.Update(false, 0, false, false);
-                return;
-            }
-
             var player = objects.LocalPlayer;
             gameReady = loggedIn && !pvp && player is { IsDead: false } &&
                         !condition[ConditionFlag.BetweenAreas] && !condition[ConditionFlag.BetweenAreas51];

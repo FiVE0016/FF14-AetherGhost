@@ -16,19 +16,6 @@ void Check(bool ok, string test)
     if (!ok) throw new InvalidOperationException(test);
     checks++;
 }
-foreach (var targetName in new[] { "太阳海岸", "水晶塔" })
-{
-    Check(WorldVisitMenu.CanChooseDaily(targetName, targetName, 1, 1, true, false, false), "Daily 目标唯一可用");
-    foreach (var match in new[] { 0, 2 })
-    {
-        Check(!WorldVisitMenu.CanChooseDaily(targetName, targetName, match, 1, true, false, false), "Daily 同名或缺项");
-        Check(!WorldVisitMenu.CanChooseDaily(targetName, targetName, 1, match, true, false, false), "Daily 事件缺失或重复");
-    }
-    Check(!WorldVisitMenu.CanChooseDaily(targetName, targetName, 1, 1, false, false, false) &&
-          !WorldVisitMenu.CanChooseDaily(targetName, targetName, 1, 1, true, true, false) &&
-          !WorldVisitMenu.CanChooseDaily(targetName, targetName, 1, 1, true, false, true) &&
-          !WorldVisitMenu.CanChooseDaily(targetName, targetName + "1", 1, 1, true, false, false), "禁用、当前服、重复或部分匹配");
-}
 var homeLabel = Dalamud.Game.Text.SeStringHandling.SeString.Parse(
     System.Text.Encoding.UTF8.GetBytes("水晶塔\u0002\u0012\u0002Y\u0003")).TextValue;
 Check(homeLabel == "水晶塔", "实测原服按钮的图标不进入匹配文本");

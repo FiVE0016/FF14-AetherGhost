@@ -65,18 +65,6 @@ internal static class MaintenanceHelpTopics
             "关闭分组后，两种品质合并按单价排序，总共最多 5 条。",
         ]);
 
-    internal static readonly HelpTopic DailyCompatibility = new(
-        "Daily Routines 兼容与安装更新",
-        "当工具箱先用 Harmony 接入其他插件时，Daily 初始化可能报空引用。卫月有时仍会显示「已加载」，但 Daily 的模块列表为空。游戏外给无关方法加补丁也能复现，具体哪个对象为空尚未确认。",
-        [
-            "平时无需勾选。工具箱会等卫月报告 Daily 加载完成，再接入界面汉化和战斗联动。窗口管理与独立的资源补译照常工作。",
-            "要安装、更新或重新启用 Daily，先在「维护 → Daily Routines 兼容」勾选「安装与更新模式」，完整退出游戏再启动。当前进程一旦用过补丁，只关闭工具箱也可能继续报错。",
-            "在新进程完成安装或更新，打开 Daily 确认能看到模块列表，再取消勾选。联动会自动恢复，未取消时会一直暂停。",
-            "若列表仍为空，在卫月日志查找「Daily 兼容」和「实例化模块时发生错误」，核对 Daily 与工具箱接入的先后顺序。",
-        ],
-        Scope: "普通模式下，连续 2 秒未发现 Daily 就正常接入。若已登记但未加载，最多等待 45 秒。启动较慢时可提前开启安装与更新模式。",
-        Commands: ["/windowfix"]);
-
     internal static readonly HelpTopic Repair = new(
         "与修理 NPC 交互时自动修理装备",
         "默认开启。与提供修理服务的 NPC 交互后，按游戏显示的报价自动支付金币。",
@@ -238,7 +226,7 @@ internal static class MaintenanceHelpTopics
             "在「维护 → 启动与退出」开启，下次随游戏启动时生效。选角和登录提示仍由你处理。",
             "启动时按住取消键（默认 Shift）可取消本次操作，可在「快捷键与热键栏」设置。工具箱仅在启动后的前 60 秒尝试操作。",
         ],
-        Scope: "若由 Daily 等其他插件跳过开屏，请避免重复启用。");
+        Scope: "若由 其他插件跳过开屏，请避免重复启用。");
 
     internal static readonly HelpTopic DeveloperModeNotice = new(
         "隐藏开发者模式提示",

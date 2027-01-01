@@ -96,7 +96,6 @@ internal sealed class OverlapMonitor : IDisposable
             "Wayfinder.SkipOnAccept" => "智能接取任务时跳过一切",
             "Dredgen.Radar" => "前线雷达（点位和人物）",
             "Questionable.ConfigureTextAdvance" => "任务期间接管 TextAdvance",
-            "DailyRoutines.AutoRepair" => "自动修理",
             _ => OverlapRules.All.First(r => key == r.Target || key == r.Keep).Title,
         });
 
@@ -137,7 +136,7 @@ internal sealed class OverlapMonitor : IDisposable
                     current = provider?.Loaded;
                     verified = current != null;
                     writable = visible && safe && same && provider is { Development: false } &&
-                        (loaded || backup != null) && !(owner == "DailyRoutines" && access.Maintenance) &&
+                        (loaded || backup != null) &&
                         !(owner == "BossModReborn" && states.ContainsKey("BossMod"));
                 }
                 else if (loaded)

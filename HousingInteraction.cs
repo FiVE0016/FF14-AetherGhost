@@ -12,7 +12,7 @@ internal sealed unsafe partial class WorldVisitMenu
     {
         var city = address.District;
         if (!address.Valid || client.TerritoryType != city.CityZone || player.CurrentWorld.RowId != address.World.Id ||
-            Unsafe || Other || Visible("WorldTravelSelect") != null || Visible(DailyList) != null) return false;
+            Unsafe || Other || Visible("WorldTravelSelect") != null) return false;
         var agent = AgentWorldTravel.Instance();
         var system = TargetSystem.Instance();
         if (agent == null || agent->IsInQueue || system == null ||

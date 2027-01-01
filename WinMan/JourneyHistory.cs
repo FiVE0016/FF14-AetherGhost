@@ -69,6 +69,13 @@ internal sealed class JournalTrip
         var first=DateTimeOffset.FromUnixTimeMilliseconds(Start).LocalDateTime;
         Title=$"{first:MM-dd HH:mm:ss}  {module}  {(marked?"":header.Action)}"+(Incidents.Length>0?"  !":"");
         int attempts=rows.Where(r=>r.Key.Length>0).Select(r=>r.Key).Distinct().Count();
+        if(id.StartsWith("motion",StringComparison.Ordinal))
+        {
+            var focus=rows[Focus()];
+            Title=$"{first:MM-dd HH:mm:ss}  {focus.Action}  ·  {events} 条";
+            Summary=$"{first:HH:mm:ss} 至 {DateTimeOffset.FromUnixTimeMilliseconds(Last).LocalDateTime:HH:mm:ss} · {module} · 按时间对照";
+            return;
+        }
         Summary=$"{(Last-Start)*.001:F1} 秒 · {events} 条事件 · {Incidents.Length} 个标记"+
             (attempts>0?$" · 快雀请求 {attempts} 次":"")+(marked?" · 仅按时间对照":$" · 编号 {id[..Math.Min(8,id.Length)]}");
     }
@@ -85,6 +92,11 @@ internal sealed class JournalTrip
     }
     internal int Focus()
     {
+        if(Id.StartsWith("motion",StringComparison.Ordinal))
+        {
+            int i=Array.FindIndex(Rows,r=>r.Action is "移动·反向位移" or "移动·朝向变化" or "移动·BMR 建议");
+            return i<0?0:i;
+        }
         int first=Array.FindIndex(Rows,r=>Manual?r.Action=="手动标记":
             r.Action.Contains("进入水中") || r.Detail.Contains("进入水中"));
         return first>=0?first:Incidents.Length>0?Incidents[0]:0;
@@ -111,6 +123,7 @@ internal sealed class JourneyHistory
     }
     internal readonly Dictionary<string,JournalPath> Paths=[];
     internal JournalTrip[] Trips=[];
+    internal JournalTrip[] Movement=[];
     internal string FaultSummary="";
     internal int Skipped;
     internal bool Truncated;
@@ -209,6 +222,28 @@ internal sealed class JourneyHistory
             }
         }
         var all=rows.OrderBy(r=>r.At).ToArray();
+        // Separate time slices across plugins. Do not assign an initiating
+        // plugin by time proximity or alter actual trip/ticket associations.
+        var motion=all.Where(r=>r.Action.StartsWith("移动·",StringComparison.Ordinal) ||
+            r.Action.Contains("探路者",StringComparison.Ordinal) || r.Action.Contains("传送",StringComparison.Ordinal) ||
+            r.Action is "旅行让出操作" or "快雀调整站位" or "手动标记").ToArray();
+        List<JournalTrip> windows=[];
+        for(int start=0;start<motion.Length;)
+        {
+            int end=start+1;
+            uint zone=motion[start].Zone;
+            while(end<motion.Length && motion[end].At-motion[end-1].At<=10000 && motion[end].At-motion[start].At<45000)
+            {
+                uint next=motion[end].Zone;
+                if(zone!=0 && next!=0 && next!=zone) break;
+                if(next!=0) zone=next;
+                end++;
+            }
+            windows.Add(new("motion"+start,motion[start..end]));
+            start=end;
+        }
+        windows.Reverse();
+        Movement=windows.ToArray();
         var groups=all.GroupBy(r=>r.Trip).Select(g=>new JournalTrip(g.Key,g.ToArray())).ToList();
         foreach(long at in all.Where(r=>r.Action=="手动标记").Select(r=>r.At).Distinct().TakeLast(16))
         {

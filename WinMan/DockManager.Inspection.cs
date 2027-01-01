@@ -72,7 +72,7 @@ internal sealed unsafe partial class DockManager
             var root = nested && Inspectable(w.RootWindow) ? w.RootWindow : w;
             var rootName = nested ? Name(root) : name;
             var (group, member) = Membership(root.ID, rootName);
-            string title = DutyGuideTitle.Matches(name) ? DutyName : name.Split("##", 2, StringSplitOptions.None)[0].Trim();
+            string title = name.Split("##", 2, StringSplitOptions.None)[0].Trim();
             var reason = Exclusion(w);
             if (reason.Length == 0 && title.Length == 0) reason = "没有可见标题";
             var location = new ScreenRect(w.Pos.X, w.Pos.Y, w.Size.X, w.Size.Y);

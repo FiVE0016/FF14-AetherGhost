@@ -12,6 +12,7 @@ internal sealed partial class WindowManagerModule
     {
         ImGui.TextUnformatted("插件联动");
         ToolboxHelp.Inline(MaintenanceHelpTopics.Activity);
+        ImGui.TextWrapped(DalamudRuntime.Current);
         var state = Player;
         static string Flag(bool loaded) => loaded ? "已加载" : "未加载";
         ImGui.TextWrapped(state.PluginsKnown

@@ -21,7 +21,7 @@ internal sealed partial class AoePositionModule
     internal void ResetRangeTargets() => rangeSolo.Reset();
     private volatile string rangeStatus = "等待 PvE 交战。";
     internal string RangeStatus => !preferences.Current.MaintainCombatRange ? "射程维持未开启。" :
-        !daily.Ready ? daily.Status : Environment.TickCount64 - lastTick > 1000 ?
+         Environment.TickCount64 - lastTick > 1000 ?
         "等待 BossMod 实时战斗接口。" : rangeStatus;
 
     private unsafe string EvaluateRange(object manager, Binding binding, long now)

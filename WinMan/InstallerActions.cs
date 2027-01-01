@@ -24,7 +24,6 @@ internal static class InstallerActions
         {
             "LOCALTOOLKIT" => "不能在 AETHER GHOST 中改动自身。",
             "BOSSMOD" or "BOSSMODREBORN" => "请在原版安装器操作，并保持两版互斥。",
-            "DAILYROUTINES" => "请先查看「诊断与维护」的 Daily 安装与更新说明，再使用原版安装器。",
             _ => null,
         };
     }

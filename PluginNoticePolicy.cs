@@ -5,7 +5,7 @@ namespace LocalToolkit;
 [Flags]
 internal enum PluginNeed
 {
-    None = 0, Wrath = 1, Original = 2, Reborn = 4, Realm = 8, Vnav = 16, Daily = 32,
+    None = 0, Wrath = 1, Original = 2, Reborn = 4, Realm = 8, Vnav = 16,
     Duty = 64, Quest = 128, Dredgen = 256, Navex = 512, Solver = 1024, Sparrow = 2048, Pathfinder = 4096,
     Positionals = Wrath | Solver,
     Boss = Original | Reborn,
@@ -31,7 +31,6 @@ internal readonly record struct PluginNoticePolicy(PluginNeed Installed, PluginN
             "TanLuZhe" => PluginNeed.Pathfinder,
             "Navex" => PluginNeed.Navex,
             "vnavmesh" => PluginNeed.Vnav,
-            "DailyRoutines" => PluginNeed.Daily,
             "AutoDuty" => PluginNeed.Duty,
             "Questionable" => PluginNeed.Quest,
             "Dredgen" => PluginNeed.Dredgen,
@@ -60,7 +59,6 @@ internal readonly record struct PluginNoticePolicy(PluginNeed Installed, PluginN
         PluginNeed.Travel => "探路者、SPARROW 或 MappingTheRealm",
         PluginNeed.Navex => "Navex",
         PluginNeed.Vnav => "vnavmesh",
-        PluginNeed.Daily => "Daily Routines",
         PluginNeed.Duty => "AutoDuty",
         PluginNeed.Quest => "Questionable",
         PluginNeed.Dredgen => "DREDGEN",

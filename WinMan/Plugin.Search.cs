@@ -31,7 +31,7 @@ internal sealed partial class WindowManagerModule
             {
                 if (item is not { } page || rows.Any(row =>
                     row.Item1.Page == page && row.Item1.Topic.Title == MenuTitle(page))) continue;
-                Add(page, MenuTitle(page), "", page == ToolPage.Manual ? "操作手册 指南 帮助" : "", new());
+                Add(page, MenuTitle(page), "", page == ToolPage.Tutorial ? "新手 入门 初次使用 guide" : page == ToolPage.Manual ? "操作手册 指南 帮助" : "", new());
             }
             Add(ToolPage.Maintenance, "AETHER GHOST 外观", "外观", "界面透明度 欢迎页 开屏 接管系统菜单", new(Appearance: true));
             for (var i = 0; i < WindowTabs.Length; i++)
@@ -96,6 +96,6 @@ internal sealed partial class WindowManagerModule
             hostGroup = group;
             hostFilter = route.Filter;
         }
-        if (page == ToolPage.Manual) destination = null;
+        if (page is ToolPage.Manual or ToolPage.Tutorial) destination = null;
     }
 }

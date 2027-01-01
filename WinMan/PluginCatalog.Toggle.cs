@@ -12,7 +12,6 @@ internal static partial class PluginCatalog
     private static string? Protected(string name)
     {
         if (Names.Equals(name, "LocalToolkit")) return "请在原版安装器管理 AETHER GHOST。";
-        if (Names.Equals(name, "DailyRoutines")) return "请先查看「诊断与维护」的 Daily 安装与更新说明，再使用原版安装器。";
         if (Names.Equals(name, BossProvider.Original) || Names.Equals(name, BossProvider.Reborn))
             return "请使用 BossMod 互斥切换，避免两版共用接口冲突。";
         return null;
@@ -40,7 +39,7 @@ internal static partial class PluginCatalog
                 try
                 {
                     var name = Get<string>(plugin, "InternalName");
-                    if (Protected(name) is { } reason && !(overlap && name is ("DailyRoutines" or "BossModReborn"))) return reason;
+                    if (Protected(name) is { } reason && !(overlap && name == "BossModReborn")) return reason;
                     if (overlap && name == "BossModReborn" && Items(manager, "InstalledPlugins").Any(p =>
                         Get<string>(p, "InternalName") == "BossMod" && Get<object>(p, "State").ToString() != "Unloaded"))
                         return "原版 BossMod 未停用，请先核对版本互斥。";

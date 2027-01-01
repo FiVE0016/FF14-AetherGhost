@@ -182,14 +182,14 @@ internal sealed partial class QuickWorldVisit : IDisposable
     // not evidence of movement. No text, key or binding enters the journal.
     internal static void CaptureJournalUi()
     {
-        Volatile.Write(ref journalUiUntil, JourneyJournal.Active && JourneyJournal.Enabled &&
+        Volatile.Write(ref journalUiUntil, JourneyJournal.Enabled &&
             !Dalamud.Bindings.ImGui.ImGui.GetIO().WantTextInput &&
             !Dalamud.Bindings.ImGui.ImGui.GetIO().WantCaptureKeyboard ? Environment.TickCount64 + 200 : 0);
     }
 
     private static unsafe UIInputData* JournalInput()
     {
-        if (!JourneyJournal.Active || !JourneyJournal.Enabled || Environment.TickCount64 >= Volatile.Read(ref journalUiUntil))
+        if (!JourneyJournal.Enabled || Environment.TickCount64 >= Volatile.Read(ref journalUiUntil))
             return null;
         var game = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework.Instance();
         if (game == null || game->WindowInactive || game->GameWindow == null || game->GameWindow->WindowHandle == 0 ||
@@ -207,21 +207,27 @@ internal sealed partial class QuickWorldVisit : IDisposable
         catch { evidence.Block(); return JumpEvidence.Result.None; }
     }
 
-    internal static unsafe string MovementSource()
+    internal static string MovementSource() => ReadMovement().Keys!=0 ? "玩家输入" : "来源未明";
+
+    internal static unsafe (int Game,int Keys,bool Run) ReadMovement()
     {
-        const string unknown = "来源未明";
         try
         {
             var input = JournalInput();
-            if (input == null || InputData.MemberFunctionPointers.IsInputIdDownIgnoreGamepadModifier == null) return unknown;
-            // Same evidence as WAYFINDER. Only check a foreground physical
-            // direction after the game reports its bound movement action.
+            if (input == null || InputData.MemberFunctionPointers.IsInputIdDownIgnoreGamepadModifier == null)
+                return (-1,0,false);
+            int seen=0,keys=0;
+            // Store only semantic movement directions, never text or key codes.
             foreach (var direction in movement)
             {
-                if (direction is not (InputId.MOVE_FORE or InputId.MOVE_BACK or InputId.MOVE_LEFT or
-                    InputId.MOVE_RIGHT or InputId.MOVE_STRIFE_L or InputId.MOVE_STRIFE_R) ||
-                    !input->IsInputIdDownIgnoreGamepadModifier(direction)) continue;
-                var binding = input->GetKeybind(direction);
+                int bit=direction switch
+                {
+                    InputId.MOVE_FORE=>1, InputId.MOVE_BACK=>2, InputId.MOVE_LEFT=>4,
+                    InputId.MOVE_RIGHT=>8, InputId.MOVE_STRIFE_L=>16, InputId.MOVE_STRIFE_R=>32, _=>0
+                };
+                if (bit==0 || !input->IsInputIdDownIgnoreGamepadModifier(direction)) continue;
+                seen|=bit;
+                var binding=input->GetKeybind(direction);
                 if (binding == null) continue;
                 foreach (var key in binding->KeySettings)
                 {
@@ -231,12 +237,16 @@ internal sealed partial class QuickWorldVisit : IDisposable
                         SeVirtualKey.S => journalS, SeVirtualKey.D => journalD, _ => null
                     };
                     if (physical != null && input->IsKeyDown(key.Key) && ShortcutKeys.HeldAtStartup(physical))
-                        return "玩家输入";
+                        keys|=bit;
                 }
             }
+            const MouseButtonFlags both=MouseButtonFlags.LBUTTON|MouseButtonFlags.RBUTTON;
+            if((input->CursorInputs.MouseButtonHeldFlags&both)==both) seen|=64;
+            ref var pad=ref input->GamepadInputs;
+            if(pad.LeftStickLeft>.15f || pad.LeftStickRight>.15f || pad.LeftStickUp>.15f || pad.LeftStickDown>.15f) seen|=128;
+            return (seen,keys,FFXIVClientStructs.FFXIV.Client.Game.Control.InputManager.IsAutoRunning());
         }
-        catch { /* Observation cannot affect travel. */ }
-        return unknown;
+        catch { return (-1,0,false); }
     }
 
     // Game-side movement also includes auto-run and synthetic directions.
@@ -349,7 +359,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
         if (loading || player.ContentId == 0)
         {
             if (deskVisit == null && doorInstance == 0 && route == null && transfer == null &&
-                sparrow is not { Moving: true } and not { Transferring: true } && !submitted && !menu.Submitted && !menu.DailyPending && !HousingDialog)
+                sparrow is not { Moving: true } and not { Transferring: true } && !submitted && !menu.Submitted && !HousingDialog)
             { End("正在换区，请稍后再试。"); return; }
             stable = 0;
             return;
@@ -367,7 +377,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
             flags[ConditionFlag.Crafting] || flags[ConditionFlag.Gathering] || flags[ConditionFlag.TradeOpen] && departure == null ||
             flags[ConditionFlag.WatchingCutscene] || flags[ConditionFlag.WatchingCutscene78])
         { End("当前处于战斗、副本、剧情或受限状态。"); return; }
-        if (!submitted && !menu.Submitted && !menu.DailyPending && player.CurrentWorld.RowId != source)
+        if (!submitted && !menu.Submitted && player.CurrentWorld.RowId != source)
         { End("当前服务器已变化，停止之前的请求。"); return; }
         if (departure != null && !PrepareDeparture(now)) return;
         if (residence is { Ready: false } pending && !PrepareMount(pending, now)) return;
@@ -659,7 +669,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
         recovery.Defer(now, landing);
 #if JOURNAL
         JourneyJournal.Note("旅行暂缓", landing != 0 || transfer != null || HousingSubmitted ?
-            "保留原传送，等待落点" : menu.Submitted || menu.DailyPending ?
+            "保留原传送，等待落点" : menu.Submitted ?
             "保留跨服请求，等待回执" : "保留原目标，等待恢复", true);
 #endif
         ReleaseLeg();
@@ -696,7 +706,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
             else Finish($"已确认抵达{target.Name}。");
             return;
         }
-        if (transfer != null || HousingSubmitted || menu.Submitted || menu.DailyPending ||
+        if (transfer != null || HousingSubmitted || menu.Submitted ||
             deskVisit?.Confirmed == true || doorConfirmed)
         {
             Stage("正在复核原请求的实际落点。");

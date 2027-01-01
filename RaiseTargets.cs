@@ -272,7 +272,7 @@ internal sealed unsafe class RaiseTargets(IClientState client, IObjectTable obje
             ActionManager.MemberFunctionPointers.GetRecastGroupDetail == null) return false;
         var group = manager->GetRecastGroup((int)ActionType.Action, spell);
         if (group is < 0 or >= 87) return false;
-        var recast = DailyTiming.GetRecastGroupDetail(manager, group);
+        var recast = manager->GetRecastGroupDetail(group);
         if (recast == null) return false;
         if (!activeOnly) return !recast->IsActive || recast->Total - recast->Elapsed <= .5f;
         return RaisePolicy.EndingRecast(recast->IsActive, recast->Total - recast->Elapsed);

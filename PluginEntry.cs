@@ -17,6 +17,7 @@ public sealed class PluginEntry : IDalamudPlugin
         IGameConfig gameConfig, IDutyState dutyState, IPartyList party, IJobGauges gauges,
         ITextureProvider textures, IGamepadState gamepad, IPlayerState playerState, IReliableFileStorage files, IToastGui toasts, ISeStringEvaluator evaluator)
     {
+        log.Information("[卫月环境] {Runtime}", DalamudRuntime.Current);
         gate = new LicenseGate(pi, framework, commands, log, condition, ["/windowfix"],
             () => new Plugin(pi, interop, objects, targets, data, commands, chat,
                 log, framework, lifecycle, gameGui, clientState, condition, scanner,

@@ -16,7 +16,7 @@ internal static partial class MaintenancePanel
     private static string? panelSaveError;
     private static string? aoeSaveError, combatRangeSaveError;
     private static string? partyAttackError, sheathedMovementError;
-    private static string? stanceGuardError, evadeError, preferEvadeError, reserveEvadeError, sprintEvadeError, evadeLogError;
+    private static string? evadeError, preferEvadeError, reserveEvadeError, sprintEvadeError, evadeLogError;
     private static string? developerNoticeSaveError;
     private static string? marketHoverError, marketSplitError;
     private static string? gearsetSaveError;
@@ -28,7 +28,7 @@ internal static partial class MaintenancePanel
 
     internal static Action CreateCombat(TargetPriorityModule? targetPriority, SheathedAutomationModule? sheathedAutomation,
         IncomingAutoTargetModule incomingAutoTarget, MovementCastModule? movementCast, WrathTankTargetAdapter? wrathTankTarget,
-        PlayerUtilityModule? playerUtility, DailyStartup daily, MeleePositionalModule? positional = null,
+        PlayerUtilityModule? playerUtility, MeleePositionalModule? positional = null,
         JobGaugeLayerModule? gauges = null, CliffGuardModule? cliffs = null,
         QuickPanelLayerModule? quickPanel = null, AoePositionModule? areaPosition = null,
         BossPluginSwitch? bossSwitch = null, NavigationManager? navigation = null, CombatApproach? approachModule = null,
@@ -48,7 +48,6 @@ internal static partial class MaintenancePanel
 
         sections.Add("BossMod 联动", () =>
         {
-            ImGui.TextWrapped(DailyTiming.Status);
             ImGui.TextUnformatted("原版与 Reborn 互斥切换");
             ToolboxHelp.Inline(ToolboxHelp.BossPvpTarget);
             bossSwitch?.Draw();
@@ -371,10 +370,6 @@ internal static partial class MaintenancePanel
             if (ToolboxUi.Toggle("坦克进入 PvE 副本时自动开盾姿", ref enterDuty))
                 playerUtility.SetAutoTankStance(enterDuty);
             ToolboxHelp.Inline(ToolboxHelp.TankStance);
-            DrawCombatOption(targetPriority?.Preferences ?? sheathedAutomation?.Preferences, null,
-                ToolboxHelp.StanceGuard, "防止 Daily 自动盾姿重复开关",
-                static c => c.GuardAutomaticStance, static (c,v) => c.GuardAutomaticStance = v, ref stanceGuardError);
-            PluginNotice.Draw(pi, PluginNeed.Daily, "防止 Daily 自动盾姿重复开关");
         }, visible: () => playerUtility != null);
 
         sections.Add("自动冲刺", () =>
@@ -462,7 +457,6 @@ internal static partial class MaintenancePanel
 
         return () =>
         {
-            if (!daily.Ready) ImGui.TextWrapped(daily.Status);
             sections.Draw();
         };
     }
@@ -717,24 +711,10 @@ internal static partial class MaintenancePanel
     }
 
     internal static ToolSections CreateMaintenance(RetryModule? retry, IconFixModule? icons, SquadronHide? squadron,
-        InstallerIconRepair installerIcons, IdleKeepAlive? idle, SessionShortcuts? session, DailyStartup daily,
+        InstallerIconRepair installerIcons, IdleKeepAlive? idle, SessionShortcuts? session,
         DeveloperModeNotice? developerModeNotice)
     {
         var sections = new ToolSections();
-        sections.Add("Daily Routines 兼容", () =>
-        {
-            ImGui.TextWrapped(daily.Status);
-            var maintenance = daily.Maintenance;
-            if (ToolboxUi.Toggle("安装与更新模式", ref maintenance)) daily.SetMaintenance(maintenance);
-            ToolboxHelp.Inline(MaintenanceHelpTopics.DailyCompatibility);
-            if (daily.Maintenance && daily.Ready)
-                ImGui.TextWrapped("请完整退出并重启游戏。当前进程已经允许联动，单独重载工具箱无法清除影响。");
-            else if (daily.Maintenance)
-                ImGui.TextWrapped("确认 Daily 模块列表正常后，取消勾选即可恢复界面汉化和战斗联动。");
-            else
-                ImGui.TextWrapped("正常启动无需勾选。要安装、更新或重新启用 Daily，请先勾选并重启游戏，完成后取消勾选。");
-            if (daily.SaveError != null) ImGui.TextWrapped(daily.SaveError);
-        }, expanded: () => daily.Maintenance);
 
         sections.Add("启动与退出", () =>
         {

@@ -99,6 +99,10 @@ internal sealed partial class WindowManagerModule
             if (content)
             {
                 if (listing) DrawResults();
+                else if (page == ToolPage.Tutorial)
+                {
+                    if (TutorialGuide?.Draw() != false) LeaveTutorial();
+                }
                 else if (page == ToolPage.Manual) ToolboxHelp.DrawManual();
                 else DrawPage();
             }
@@ -118,6 +122,7 @@ internal sealed partial class WindowManagerModule
         var title = query ? "搜索结果" : MenuTitle(favorites ? null : page);
         var hint = query ? "按回车打开首项" : favorites ? "常用功能与快捷入口" : page switch
         {
+            ToolPage.Tutorial => "从常用入口开始，随时可以重看",
             ToolPage.Combat => "选敌、技能与输出循环",
             ToolPage.Support => "复活、治疗与队伍支援",
             ToolPage.Mobility => "寻路、站位与机制避险",
@@ -250,6 +255,7 @@ internal sealed partial class WindowManagerModule
         review = null;
         orderDrag.Reset();
         page = next;
+        if (next == ToolPage.Tutorial) TutorialGuide?.Restart();
         alternateSearch = !alternateSearch;
         search = "";
         favorites = false;

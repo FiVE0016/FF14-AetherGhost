@@ -11,7 +11,7 @@ using Binding = LocalToolkit.BossRotationTargetAdapter.Bindings;
 namespace LocalToolkit;
 
 internal sealed class MeleePositionalModule(
-    IDalamudPluginInterface pi, ToolboxPreferences preferences, DailyStartup daily, IFramework framework,
+    IDalamudPluginInterface pi, ToolboxPreferences preferences, IFramework framework,
     IClientState client, ICondition condition, IObjectTable objects, ITargetManager targets, IDataManager data,
     IPluginLog log, TargetPriorityModule priority, SheathedAutomationModule automation,
     CombatApproach? approach, WrathTankTargetAdapter? wrath)
@@ -39,7 +39,7 @@ internal sealed class MeleePositionalModule(
     private WeakReference<Binding>? walkProvider;
 
     private bool CurrentWalk(IBattleChara target) =>
-        framework.IsInFrameworkUpdateThread && Enabled && daily.Ready && walk.Player != 0 &&
+        framework.IsInFrameworkUpdateThread && Enabled && walk.Player != 0 &&
         Environment.TickCount64 - lastTick is >= 0 and <= 150 && target.Address != 0 &&
         target.GameObjectId == walk.Enemy && lastTerritory == client.TerritoryType &&
         objects.LocalPlayer is { IsDead: false, Address: not 0 } player &&
@@ -96,7 +96,7 @@ internal sealed class MeleePositionalModule(
 
     internal void ManualSelect(ulong id) => solo.ManualSelect(id);
 
-    internal string Status => !Enabled ? "已关闭。" : !daily.Ready ? daily.Status :
+    internal string Status => !Enabled ? "已关闭。" :
         Environment.TickCount64 - lastTick > 1_000 ? "等待 BossMod 实时战斗接口。" : status;
 
     internal void Apply(object manager, Binding binding)
@@ -105,7 +105,7 @@ internal sealed class MeleePositionalModule(
         try
         {
             walk = default;
-            if (!daily.Ready || !framework.IsInFrameworkUpdateThread) return;
+            if (!framework.IsInFrameworkUpdateThread) return;
             var now = lastTick = Environment.TickCount64;
             if (now < retryAt) return;
             checking = false;

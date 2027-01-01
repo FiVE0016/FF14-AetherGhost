@@ -19,7 +19,8 @@ internal sealed class JourneyCenter
     private JournalTrip? trip;
     private int cursor,filter;
     private long playing,offset,marked;
-    private bool closeUp,alerts,failed,focusMark;
+    private bool closeUp,alerts,failed,focusMark,movement;
+    private JournalTrip[] Groups(JourneyHistory data)=>movement?data.Movement:data.Trips;
     private string? summary;
 
     private void Refresh(bool mark=false)
@@ -64,7 +65,7 @@ internal sealed class JourneyCenter
     private void Jump(bool forward)
     {
         if(trip==null) return;
-        var list=trip.Incidents;
+        var list=movement?trip.Entries:trip.Incidents;
         if(list.Length==0) return;
         int at=Array.BinarySearch(list,cursor);
         at=at>=0?at+(forward?1:-1):~at-(forward?0:1);
@@ -83,7 +84,7 @@ internal sealed class JourneyCenter
             {
                 history=ready.Result;failed=false;
                 Select(focusMark?history.Trips.FirstOrDefault(g=>g.Manual)??history.Trips.FirstOrDefault():
-                    history.Trips.FirstOrDefault(Visible));
+                    Groups(history).FirstOrDefault(Visible));
             }
             else { _=ready.Exception; failed=true; }
             focusMark=false;
@@ -93,7 +94,7 @@ internal sealed class JourneyCenter
         if(ImGui.Button("标记刚才") && enabled)
         {
             JourneyJournal.Mark();
-            marked=now+15000;filter=0;alerts=false;Refresh(true);
+            marked=now+15000;filter=0;alerts=movement=false;Refresh(true);
         }
         ImGui.SameLine();
         if(ImGui.Button("刷新记录") && pending==null) Refresh();
@@ -117,13 +118,25 @@ internal sealed class JourneyCenter
                 for(int i=0;i<=JourneyHistory.Names.Length;i++)
                 {
                     if(!ImGui.Selectable(i==0?"全部记录方":JourneyHistory.Label(JourneyHistory.Names[i-1])+"记录",i==filter)) continue;
-                    filter=i;Select(data.Trips.FirstOrDefault(Visible));
+                    filter=i;Select(Groups(data).FirstOrDefault(Visible));
                 }
             }
             finally{ImGui.EndCombo();}
         }
         ImGui.SameLine();
-        if(ImGui.Checkbox("仅异常",ref alerts)) Select(data.Trips.FirstOrDefault(Visible));
+        if(ImGui.Checkbox("移动取证",ref movement))
+        {
+            alerts=false;Select(Groups(data).FirstOrDefault(Visible));
+        }
+        if(movement)
+        {
+            Text("按时间对照方向输入、移动建议、实际写轴与位置变化。行程活跃不代表正在写轴。");
+        }
+        else
+        {
+            if(!narrow) ImGui.SameLine();
+            if(ImGui.Checkbox("仅异常",ref alerts)) Select(Groups(data).FirstOrDefault(Visible));
+        }
         if(trip==null)
         {
             Text("暂无符合筛选的记录。行程中可以标记刚才，保存已采集的前 60 秒及后 15 秒。");
@@ -134,7 +147,7 @@ internal sealed class JourneyCenter
         {
             try
             {
-                foreach(var item in data.Trips)
+                foreach(var item in Groups(data))
                 {
                     if(!Visible(item)) continue;
                     if(ImGui.Selectable(item.Title+"##"+item.Id,trip==item)) Select(item);
@@ -161,9 +174,9 @@ internal sealed class JourneyCenter
         ImGui.SameLine();
         if(ImGui.Button("下一帧")) Seek(cursor+1);
         if(!narrow) ImGui.SameLine();
-        if(ImGui.Button("上个异常")) Jump(false);
+        if(ImGui.Button(movement?"上条事件":"上个异常")) Jump(false);
         ImGui.SameLine();
-        if(ImGui.Button("下个异常")) Jump(true);
+        if(ImGui.Button(movement?"下条事件":"下个异常")) Jump(true);
         ImGui.SameLine();
         if(ImGui.Button("摘要")) {playing=0;summary=summary==null?BuildSummary(g,cursor):null;}
         float sec=(rows[cursor].At-g.Start)*.001f;

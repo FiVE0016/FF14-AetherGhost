@@ -304,10 +304,10 @@ internal sealed partial class WindowManagerModule
         ToolboxHelp.SameLineIfFits(Em * 7);
         if (ImGui.Button("管理仓库"))
         {
-            if (!OpenNativeSettings(SettingsOpenKind.Plugin))
-                centerNotice = "请使用 /xlsettings，在插件页选择插件仓库。";
+            if (!OpenNativeSettings(HostSettings.Repositories))
+                centerNotice = $"请使用 /xlsettings，在「{HostSettings.RepositoryPage}」中选择插件仓库。";
         }
-        ImGui.TextWrapped("列表按卫月当前加载顺序显示来源。添加、移除和启停仓库请在原版「插件」中选择「插件仓库」。");
+        ImGui.TextWrapped($"列表按卫月当前加载顺序显示来源。添加、移除和启停仓库请在原版「{HostSettings.RepositoryPage}」中选择「插件仓库」。");
         foreach (var repo in index.Catalog.Repositories)
         {
             ImGui.Separator();

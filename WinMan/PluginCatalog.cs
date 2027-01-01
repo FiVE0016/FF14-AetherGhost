@@ -144,11 +144,15 @@ internal static partial class PluginCatalog
         var sources = new Dictionary<string, string>(Names);
         var repos = new List<Repository>();
         var failures = 0;
+        var pendingRepo = false;
         Collect("Repos", repo =>
         {
             var url = Get<string>(repo, "PluginMasterUrl");
             var source = $"#{repos.Count + 1} {Origin(url)}";
-            var state = Get<object>(repo, "State").ToString() switch
+            var enabled = Get<bool>(repo, "IsEnabled");
+            var nativeState = Get<object>(repo, "State").ToString();
+            pendingRepo |= enabled && nativeState is not ("Success" or "Fail");
+            var state = nativeState switch
             {
                 "Success" => "已就绪",
                 "InProgress" => "刷新中",
@@ -156,7 +160,7 @@ internal static partial class PluginCatalog
                 _ => "等待刷新",
             };
             if (state == "刷新失败") failures++;
-            repos.Add(new(source, state, Get<bool>(repo, "IsEnabled"), Get<ICollection>(repo, "PluginMaster").Count));
+            repos.Add(new(source, state, enabled, Get<ICollection>(repo, "PluginMaster").Count));
             sources[url] = source;
         });
 
@@ -220,11 +224,14 @@ internal static partial class PluginCatalog
             updates.Add(entry with { BlockReason = local == null ? Changed : local.BlockReason });
         });
         bool Ready(string property) => manager.GetType().GetProperty(property, Instance)?.GetValue(manager) is true;
+        // Some hosts expose ReposReady without a separate initial-load flag.
+        bool Loaded() => manager.GetType().GetProperty("HasLoadedRepos", Instance) is { } marker
+            ? marker.GetValue(manager) is true : !pendingRepo;
         var warning = incomplete ? "部分插件或仓库记录暂不可用，请刷新或在原版安装器核对。"
             : !Ready("PluginsReady") ? "卫月正在加载插件，列表可能尚未完整。"
             : !Ready("ReposReady") ? "卫月正在刷新仓库，商店和更新列表可能尚未完整。"
-            : repos.Count == 0 ? "当前没有已启用的仓库。"
-            : !Ready("HasLoadedRepos") ? "卫月尚未完成仓库加载。"
+            : !repos.Any(repo => repo.Enabled) ? "当前没有已启用的仓库。"
+            : !Loaded() ? "卫月尚未完成仓库加载。"
             : failures > 0 ? $"有 {failures} 个仓库刷新失败，商店和更新可能仍使用缓存。"
             : null;
         return new(store.OrderBy(m => m.Name, Names).ThenBy(m => m.Source, Names).ToArray(),
@@ -244,6 +251,16 @@ internal static partial class PluginCatalog
         finally { Exit(); }
     }
 
+    private static Task? ReloadRepositories(object manager)
+    {
+        const BindingFlags flags = BindingFlags.Public | BindingFlags.Instance | BindingFlags.ExactBinding;
+        var type = manager.GetType();
+        var refresh = type.GetMethod("ReloadAllReposAsync", flags, [typeof(bool)]) ??
+            type.GetMethod("ReloadAllReposAsync", flags, Type.EmptyTypes);
+        if (refresh?.ReturnType != typeof(Task) || refresh.ContainsGenericParameters) return null;
+        return (Task?)refresh.Invoke(manager, refresh.GetParameters().Length == 0 ? null : [true]);
+    }
+
     internal static Task<string> RefreshAsync() => RunExclusive(async () =>
     {
         var manager = Service(Api, Manager);
@@ -251,9 +268,9 @@ internal static partial class PluginCatalog
             return "卫月尚未就绪、正在操作插件或处于安全模式。";
         if (!Get<bool>(manager, "ReposReady")) return "卫月正在刷新仓库，请稍候。";
         if (Items(manager, "Repos").Length == 0) return "请先在卫月设置中启用仓库。";
-        var refresh = manager.GetType().GetMethod("ReloadAllReposAsync", [typeof(bool)]);
-        if (refresh?.ReturnType != typeof(Task)) return "请在原版安装器刷新仓库。";
-        await ((Task)refresh.Invoke(manager, [true])!).ConfigureAwait(false);
+        var refresh = ReloadRepositories(manager);
+        if (refresh == null) return "请在原版安装器刷新仓库。";
+        await refresh.ConfigureAwait(false);
         var repos = Items(manager, "Repos");
         var ready = repos.Count(r => Get<object>(r, "State").ToString() == "Success");
         return $"已刷新 {ready}/{repos.Length} 个仓库。" + (ready == repos.Length ? "" : "请在仓库列表查看失败项。");

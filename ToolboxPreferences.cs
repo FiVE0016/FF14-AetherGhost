@@ -11,7 +11,7 @@ public sealed class Configuration : IPluginConfiguration
     // AETHER GHOST neither interprets nor updates DREDGEN's live settings.
     [Newtonsoft.Json.JsonExtensionData]
     private IDictionary<string, Newtonsoft.Json.Linq.JToken>? legacyFields = null;
-    public bool ShowWelcome { get; set; } = true;
+    public bool ShowWelcome { get; set; }
     public bool ShowCharacterName { get; set; } = true;
     public bool MemoryDiagnosticsEnabled { get; set; } = true;
     public bool MouseClickThrough { get; set; }
@@ -153,7 +153,6 @@ public sealed class Configuration : IPluginConfiguration
     public bool HideDeveloperModeNotice { get; set; }
     public bool SkipExitCountdown { get; set; } = true;
     public bool BossModChinese { get; set; } = true;
-    public bool DailyMaintenance { get; set; }
     public HashSet<string> DisabledTranslations { get; set; } = new(StringComparer.Ordinal);
     public bool ReserveTankInvulnerability { get; set; }
     public bool TankHealTiming { get; set; }
@@ -171,7 +170,6 @@ public sealed class Configuration : IPluginConfiguration
         get;
         set => field = Math.Clamp(value, 1, 100);
     } = DefaultTankbusterThreshold;
-    public bool GuardAutomaticStance { get; set; } = true;
     public bool AutoTankStanceOnDutyEntry { get; set; }
     public bool AutoSprint { get; set; }
     public bool AutoSprintOnlyWhenSheathed { get; set; }

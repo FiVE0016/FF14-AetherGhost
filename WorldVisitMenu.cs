@@ -42,8 +42,6 @@ internal sealed unsafe partial class WorldVisitMenu(IGameGui gui, IObjectTable o
     internal void Reset()
     {
         phase = Phase.Idle;
-        dailySent = false;
-        dailyButton = null;
         since = next = stableSince = leftQueue = 0;
         character = instance = 0;
         homeCrystal = origin = destination = scanned = 0;
@@ -159,7 +157,7 @@ internal sealed unsafe partial class WorldVisitMenu(IGameGui gui, IObjectTable o
     {
         if (phase is Phase.Crystal or Phase.List or Phase.Confirm or Phase.Observe) return false;
         Reset();
-        var reuse = page is CrystalPage.Root or CrystalPage.WorldList or CrystalPage.Daily;
+        var reuse = page is CrystalPage.Root or CrystalPage.WorldList;
         if (Unsafe || !reuse && (flags[ConditionFlag.Occupied] || flags[ConditionFlag.OccupiedInEvent] ||
             flags[ConditionFlag.OccupiedInQuestEvent]) || player.ContentId == 0 || player.CurrentWorld.RowId == 0 ||
             target == player.CurrentWorld.RowId || target is 0 or > ushort.MaxValue)
@@ -167,11 +165,9 @@ internal sealed unsafe partial class WorldVisitMenu(IGameGui gui, IObjectTable o
         var agent = AgentWorldTravel.Instance();
         var parent = Visible("SelectString");
         var list = Visible("WorldTravelSelect");
-        var daily = Visible(DailyList);
         if (agent == null || agent->IsInQueue || Other || Visible("SelectYesno") != null ||
             !reuse && parent != null || page == CrystalPage.Root && !Ready(parent) ||
-            (page == CrystalPage.WorldList ? !Ready(list) : list != null) ||
-            (page == CrystalPage.Daily ? !Ready(daily) : daily != null))
+            (page == CrystalPage.WorldList ? !Ready(list) : list != null))
             return Refuse("已有排队或交互窗口，未接管。");
         var crystal = FindHub(hub);
         if (crystal == null || !(reuse ? AtOpenCrystal(crystal) : InRange(crystal)))
@@ -193,7 +189,7 @@ internal sealed unsafe partial class WorldVisitMenu(IGameGui gui, IObjectTable o
         if (reuse)
         {
             parentId = parent == null ? 0u : parent->Id;
-            listId = list != null ? list->Id : daily != null ? daily->Id : 0u;
+            listId = list != null ? list->Id : 0u;
             Transition(listId == 0 ? Phase.Crystal : Phase.List, now, "沿用已打开的大水晶菜单，核对跨服目标。");
         }
         else Transition(Phase.Crystal, now, opening.WaitingFor("跨服大水晶菜单"));
@@ -232,12 +228,6 @@ internal sealed unsafe partial class WorldVisitMenu(IGameGui gui, IObjectTable o
         if (phase == Phase.Finished) return WorldVisitMenuState.Complete;
         if (phase == Phase.Observe) return Observe(now);
         if (phase is Phase.Idle or Phase.Failed) return WorldVisitMenuState.Blocked;
-        if (DailyPending && player.ContentId == character && (player.CurrentWorld.RowId == destination ||
-            (AgentWorldTravel.Instance() != null && AgentWorldTravel.Instance()->IsInQueue)))
-        {
-            Transition(Phase.Observe, now, "Daily 已处理选服，等待游戏确认。");
-            return Observe(now);
-        }
         if (now < next) return WorldVisitMenuState.Waiting;
         next = now + 130;
         if (now - since > (phase == Phase.List ? 20000 : phase == Phase.Crystal ? 15000 : 10000))
@@ -248,10 +238,6 @@ internal sealed unsafe partial class WorldVisitMenu(IGameGui gui, IObjectTable o
         if (agent == null || agent->IsInQueue) return Block("检测到已有跨服操作，未继续。");
         var crystal = Visible("SelectString");
         var list = Visible("WorldTravelSelect");
-        var daily = Visible(DailyList);
-        if (daily != null && list != null) return Block("同时出现两套选服窗口，未选择。");
-        if (daily != null && (phase == Phase.Crystal || listId != 0 && WindowConflict(listId, daily->Id)))
-            return Block("跨服窗口已改变，未接管。");
         var yes = Visible("SelectYesno");
         if (yes != null && phase != Phase.Confirm || list != null && phase == Phase.Crystal ||
             crystal != null && phase != Phase.Crystal && WindowConflict(parentId, crystal->Id) ||
@@ -269,14 +255,7 @@ internal sealed unsafe partial class WorldVisitMenu(IGameGui gui, IObjectTable o
         }
         if (phase == Phase.List)
         {
-            Trace = $"父菜单 {crystal != null}，原生列表 {list != null}，就绪 {Ready(list)}，Daily 列表 {daily != null}";
-            if (daily != null)
-            {
-                candidate = null;
-                listId = daily->Id;
-                return ChooseDaily(daily, now);
-            }
-            dailyButton = null;
+            Trace = $"父菜单 {crystal != null}，原生列表 {list != null}，就绪 {Ready(list)}";
             // Some UI builds leave the crystal menu open under the world list.
             // Only the exact original parent is allowed; never click it again.
             if (Ready(list))

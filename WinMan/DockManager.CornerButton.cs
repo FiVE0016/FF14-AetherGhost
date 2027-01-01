@@ -10,6 +10,40 @@ internal sealed unsafe partial class DockManager
 
     private static float CornerButtonSize() => Math.Clamp(MathF.Ceiling(ImGui.GetFrameHeight() + 4), 28, 40);
 
+    internal static uint CornerButtonTint(Configuration settings, bool hovered, bool pressed)
+    {
+        var rgb = settings.CornerButtonColor & 0x00FFFFFFu;
+        var alpha = ((100 - settings.CornerButtonTransparency) * 255 + 50) / 100;
+        if (!hovered) return rgb | (uint)alpha << 24;
+        // Preserve the original 112 / 156 / 196 alpha at the default transparency.
+        // At full opacity use a contrasting tint so the button can still respond.
+        if (alpha == 255)
+        {
+            var original = ImGui.ColorConvertU32ToFloat4(rgb | 0xFF000000u);
+            var contrast = original.X + original.Y + original.Z < 1.5f ? Vector4.One : new Vector4(0, 0, 0, 1);
+            return ImGui.ColorConvertFloat4ToU32(Vector4.Lerp(original, contrast, pressed ? .4f : .2f));
+        }
+        alpha += ((255 - alpha) * (pressed ? 59 : 31) + 50) / 100;
+        return rgb | (uint)alpha << 24;
+    }
+
+    internal static void DrawCornerPreview(Configuration settings)
+    {
+        var size = CornerButtonSize();
+        var pos = ImGui.GetCursorScreenPos();
+        var mid = pos + new Vector2(size / 2);
+        var end = pos + new Vector2(size);
+        var shape = CornerTriangle.Create(pos, size, settings.ExpandCorner);
+        ImGui.InvisibleButton("##cornerPreview", new Vector2(size));
+        var hover = ImGui.IsItemHovered() && shape.Contains(ImGui.GetMousePos());
+        var draw = ImGui.GetWindowDrawList();
+        draw.AddRectFilled(pos, end, 0xFF777777u);
+        draw.AddRectFilled(pos, mid, 0xFFCCCCCCu);
+        draw.AddRectFilled(mid, end, 0xFFCCCCCCu);
+        draw.AddTriangleFilled(shape.Origin, shape.A, shape.B, CornerButtonTint(settings, hover, ImGui.IsItemActive()));
+        if (hover) ImGui.SetTooltip("预览悬停和按下的效果，不会收起组合。");
+    }
+
     private void CollapseToCorner(ManagedGroup group)
     {
         // The normal host is not submitted at all. Its viewport must not cover the
@@ -74,10 +108,9 @@ internal sealed unsafe partial class DockManager
             var hovered = shape.Contains(mouse) && ImGui.IsItemHovered();
             var pressed = hovered && ImGui.IsItemActive();
             var show = !config.CornerButtonHoverOnly || hovered;
-            var alpha = pressed ? 196u : hovered ? 156u : 112u;
-            SetCornerOpacity(window, show, alpha);
-            if (show)
-                ImGui.GetWindowDrawList().AddTriangleFilled(shape.Origin, shape.A, shape.B, alpha << 24);
+            var color = CornerViewportColor(window, show ? CornerButtonTint(config, hovered, pressed) : 0u);
+            if ((color >> 24) != 0)
+                ImGui.GetWindowDrawList().AddTriangleFilled(shape.Origin, shape.A, shape.B, color);
             if (hovered && config.Groups.Count > 1)
                 ImGui.SetTooltip($"{group.Title} · {(collapsed ? "展开" : "收起")}");
             if (clicked)

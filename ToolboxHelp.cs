@@ -88,7 +88,6 @@ internal static partial class ToolboxHelp
             "手选倒地玩家后按本职业的复活键，可用于队外玩家。未指定倒地玩家时尝试选择本队倒地成员，宏只用指定目标。",
             "目标须可选中、在射程和视线内，且没有复活邀请、复活限制或其他玩家正在复活。检查职业、等级、魔力和天使低语的装备与冷却。",
             "优先模式先用即刻，获得真实状态后复查目标，再接一次复活。目标失效、改用其他技能或超时会取消后续动作。关闭「仅瞬发复活」后，保留模式可按原规则站定读条。",
-            "Daily 的「治疗职业技能优化」可单独重定向复活。若此前关闭了该子项，停用 AETHER GHOST 手动接管后可在 Daily 中重新开启。AETHER GHOST 只显示运行状态。",
             "关闭此项恢复原手动复活键。独立按即刻键、共享热键栏和非复活技能保持原有用途。",
         ]);
 
@@ -481,7 +480,7 @@ internal static partial class ToolboxHelp
             "「窗口管理 → 界面层级 → 快捷面板置顶」中的「尝试将快捷面板放在消息窗口上方」默认关闭。可与职业量谱置底分别设置。",
             "使用 /快捷面板 打开原生面板。确认双方层级符合要求后，仅尝试升一层，后续只读复查。取消勾选或卸载时会尝试恢复原层级。",
         ],
-        Scope: "只调整快捷面板本体，不抢焦点，不改热键栏、面板设置页或 Daily Routines 的锁定与翻页设置。系统弹窗、更高层界面和卫月窗口仍可能遮挡面板。");
+        Scope: "只调整快捷面板本体，不抢焦点，不改热键栏和面板设置页。系统弹窗、更高层界面和卫月窗口仍可能遮挡面板。");
 
     internal static readonly HelpTopic WaitForFirstCountdown = new(
         "等待首次倒数",
@@ -576,7 +575,7 @@ internal static partial class ToolboxHelp
             "回旅馆可自动选择或指定目的地。优先由探路者带路至前台，失败时改用 SPARROW。AETHER GHOST 核实接待员和菜单后办理入住。",
             "输入 /agworld 打开跨服。优先使用探路者。使用原生交通时，自动模式在三大主城优先使用本城大水晶，其他区域默认前往海都。SPARROW 可通过已核实的免费出口步行换区。跨区沿用旗标费用设置，允许付费时可能消耗普通传送费。",
             "点击「收藏」后，可在「快捷键与热键栏 → 热键栏」把专属跨服按钮拖至空位。回原服按当前角色的原始服务器判断。只会复用相同宏或经本页授权创建个人宏。",
-            "AETHER GHOST 自动识别 Daily 四列选服窗口或原生服务器列表，只选择本次目标。若已直接排队就等待游戏反馈，不再点击。战斗、手动移动、取消键或新的手动技能会让 AETHER GHOST 停止。游戏受理后可能仍会继续排队，取消排队请用原生界面。",
+            "AETHER GHOST 读取游戏原生服务器列表，只选择本次目标。若已直接排队就等待游戏反馈，不再点击。战斗、手动移动、取消键或新的手动技能会让 AETHER GHOST 停止。游戏受理后可能仍会继续排队，取消排队请用原生界面。",
         ],
         Commands: ["/agtravel", "/agtravel house", "/agtravel tp 水晶名", "/agtravel inn", "/agtravel flag", "/agtravel stop", "/windowfix travel", "/windowfix world", "/agworld 太阳海岸", "/agworld home", "/agworld stop"]);
 
@@ -625,15 +624,6 @@ internal static partial class ToolboxHelp
         [
             "在「PvE 战斗 → 进本盾姿」勾选进本自动开盾姿。使用坦克职业进本，待过图和剧情结束后检查盾姿。",
             "确认已开盾姿后，同一角色、区域和盾姿技能下不会持续补开。需要换坦时仍可手动关闭。",
-        ]);
-
-    internal static readonly HelpTopic StanceGuard = new(
-        "防止 Daily 自动盾姿重复开关",
-        "在 PvE 区域单独协调 Daily 的自动盾姿，避免换区后重复排队导致盾姿被解除。",
-        [
-            "在「PvE 战斗 → 进本盾姿」独立开关，默认开启。不需要开启 AETHER GHOST 的进本自动盾姿。",
-            "仅识别当前已启用的 Daily 自动盾姿模块。已生效、技能变为解除、等待回执或正在交互时暂缓，正常开启请求绕过 BMR 手动队列。",
-            "保留手动换坦、宏和来源不明的操作。不会改写 Daily 的设置或清空已有队列。可在卫月日志搜索「盾姿协调」。",
         ]);
 
     internal static readonly HelpTopic Sprint = new(
@@ -748,7 +738,7 @@ internal static partial class ToolboxHelp
         ("战斗 · 致死保护", [LethalGuard]),
         ("战斗 · 坦克与战斗目标",
         [
-            WrathTankTarget, TankStance, StanceGuard, Sprint, SheathedSprint, ReserveInvulnerability, PveAutoAttack, InvincibleTarget, HpFloor, BlockedSight,
+            WrathTankTarget, TankStance, Sprint, SheathedSprint, ReserveInvulnerability, PveAutoAttack, InvincibleTarget, HpFloor, BlockedSight,
         ]),
         (InputSettingsPage.Title, [InputSettingsPage.Keys, InputSettingsPage.Hotbar]),
         (QuickWorldVisit.Title, [WorldVisit]),
@@ -762,7 +752,6 @@ internal static partial class ToolboxHelp
         ("插件汉化", [MaintenanceHelpTopics.Translations, .. MaintenanceHelpTopics.TranslationOptions.Values]),
         ("插件中心", [MaintenanceHelpTopics.PluginCenter, MaintenanceHelpTopics.Launcher]),
         ("卫月设置", [MaintenanceHelpTopics.HostSettings]),
-        ("维护 · Daily Routines 兼容", [MaintenanceHelpTopics.DailyCompatibility]),
         ("维护 · 重复功能与最近事件", [MaintenanceHelpTopics.Overlaps, MaintenanceHelpTopics.Activity]),
         ("维护 · 内存诊断", [MemoryHelpTopics.Diagnostics]),
         ("维护 · 启动、退出与闲置", [MaintenanceHelpTopics.Session, MaintenanceHelpTopics.ExitCountdown,
@@ -798,6 +787,16 @@ internal static partial class ToolboxHelp
                 return;
 
             ImGui.TextUnformatted($"AETHER GHOST  {typeof(Plugin).Assembly.GetName().Version}");
+            ImGui.TextColored(ToolboxUi.Accent, "把常用插件窗口放进同一组");
+            ImGui.TextWrapped("先打开插件窗口。在「窗口与组合」点「托管此窗口／选项卡组」，其他窗口选「加入已有组合」。点页签切换，拖动页签排序。游戏原生界面和弹出菜单无法托管。");
+            ImGui.TextWrapped("在「行为设置」开启「最大化或全屏时隐藏到屏幕角落」。组合最大化或无边框全屏后，点击角落的半透明三角形收起这一组，再点原处展开。默认在右上角，颜色和透明度都能在「行为设置」中调整。");
+            ImGui.TextWrapped("用 /windowfix toggleall 切换整个卫月界面的显示。若连三角形也看不到，可输入 /windowfix showall 恢复。");
+            if (ImGui.Button("窗口与组合")) ToolboxUi.OpenTopic?.Invoke(WindowHelpTopics.Grouping);
+            SameLineIfFits(ImGui.CalcTextSize("设置角落三角形").X + 2 * ImGui.GetStyle().FramePadding.X);
+            if (ImGui.Button("设置角落三角形")) ToolboxUi.OpenTopic?.Invoke(WindowHelpTopics.HideToCorner);
+            ImGui.Spacing();
+            CompanionPlugins.Draw();
+            ImGui.Separator();
             ImGui.TextWrapped("按设置页查找功能，展开说明后可点「前往设置」。上方可搜功能、职业、命令或拼音首字母，如输入 FH 查找复活。");
             ImGui.TextWrapped("点设置旁的「?」查看说明或收藏。用 /windowfix 打开 AETHER GHOST，用 /dredgen 打开 DREDGEN。");
             if (ImGui.TreeNode("我的收藏与界面外观"))

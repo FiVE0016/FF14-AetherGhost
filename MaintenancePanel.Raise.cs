@@ -27,8 +27,6 @@ internal static partial class MaintenancePanel
         if (!enabled)
         {
             manager.ChatEditor.Draw(manager);
-            if (ImGui.SmallButton("打开 Daily 设置")) manager.OpenDailySettings();
-            ImGui.TextWrapped("AETHER GHOST 已停止协调。要恢复 Daily 复活重定向，请在「治疗职业技能优化」中重新开启复活子项。");
             return;
         }
 
@@ -53,9 +51,6 @@ internal static partial class MaintenancePanel
         if (ToolboxUi.Toggle("复活诊断日志", ref diagnostics)) manager.Change(c => c.RaiseDiagnostics = diagnostics);
         ToolboxHelp.Inline(ToolboxHelp.RaiseDiagnostics);
         ImGui.TextWrapped(manager.Execution?.Status ?? "复活保护入口未就绪，请检查卫月日志。");
-        ImGui.TextWrapped(manager.DailyStatus);
-        if (ImGui.SmallButton("打开 Daily 设置")) manager.OpenDailySettings();
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip("要恢复 Daily 的选人，先关闭手动接管，再到「治疗职业技能优化」中开启复活子项。");
         if (automatic) ImGui.TextWrapped(adapter.RaiseSwiftcastStatus);
         ImGui.TextWrapped(manager.WrathStatus);
         ImGui.TextWrapped(manager.BossStatus);

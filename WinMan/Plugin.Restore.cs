@@ -48,8 +48,6 @@ internal sealed partial class WindowManagerModule
                 catch (Exception ex) { log.Debug(ex, "切换 BossMod 时稍后重新检查组合窗口。"); }
             }
             manager.LoggingOut = loggingOut;
-            manager.DutyName = dutyGuide.Read(loggingOut || condition[ConditionFlag.BetweenAreas] ||
-                condition[ConditionFlag.BetweenAreas51]);
         }
         UpdateLauncher(loggingOut);
         UpdatePluginCenter(loggingOut);

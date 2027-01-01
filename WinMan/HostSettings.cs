@@ -44,16 +44,27 @@ internal sealed class HostSettings
     internal static readonly (string Value, string Label)[] StartupModes =
         [("None", "不自动检查"), ("OnlyNotify", "仅通知"), ("UpdateAll", "自动更新全部")];
 
+    // Tab values are inlined by the C# compiler, and both hosts reuse the
+    // same numbers for different pages. Resolve names against the running host.
+    private static SettingsOpenKind Tab(string name, SettingsOpenKind fallback = default) =>
+        Enum.TryParse<SettingsOpenKind>(name, out var kind) ? kind : fallback;
+
+    private static readonly SettingsOpenKind Experimental = Tab("Experimental");
+    internal static readonly SettingsOpenKind Repositories = Tab("Plugin", Experimental);
+    internal static readonly SettingsOpenKind Updates = Tab("Plugin", Tab("AutoUpdates", Repositories));
+    internal static readonly SettingsOpenKind InfoBar = Tab("ServerInfoBar");
+    internal static string RepositoryPage => Repositories == Experimental ? "实验性" : "插件";
+
     internal static readonly Group[] Groups =
     [
-        new(SettingsOpenKind.General, "常规", "语言、聊天频道与市场数据上传",
+        new(Tab("General"), "常规", "语言、聊天频道与市场数据上传",
             new("DutyFinderTaskbarFlash", "副本匹配成功时闪烁任务栏图标"),
             new("DutyFinderChatMessage", "进入副本时发送聊天消息"),
             new("PrintDalamudWelcomeMsg", "登录时显示卫月欢迎消息"),
             new("PrintPluginsWelcomeMsg", "登录时列出已加载的插件"),
             new("DoButtonsSystemMenu", "在游戏系统菜单显示卫月入口", Hint: "关闭后仍可使用 /xlplugins 和 /xlsettings。"),
             new("IsResumeGameAfterPluginLoad", "等待插件加载完成再进入游戏", Hint: "下次启动时生效。")),
-        new(SettingsOpenKind.LookAndFeel, "外观", "字体与缩放、主题、通知位置、跨屏窗口、停靠与手柄导航",
+        new(Tab("LookAndFeel"), "外观", "字体与缩放、主题、通知位置、跨屏窗口、停靠与手柄导航",
             new("ToggleUiHide", "隐藏游戏界面时一起隐藏插件窗口", Hint: "个别插件可自行决定是否跟随隐藏。"),
             new("ToggleUiHideDuringCutscenes", "过场动画期间隐藏插件窗口"),
             new("ToggleUiHideDuringGpose", "集体动作期间隐藏插件窗口", Hint: "拍照模式 /gpose"),
@@ -65,17 +76,22 @@ internal sealed class HostSettings
             new("ReduceMotions", "减少卫月通知等界面动效", Editor.Motion),
             new("AllowSeasonalEvents", "允许节日特效与活动"),
             new("ImeStateIndicatorOpacity", "输入法状态指示器不透明度", Editor.Opacity)),
-        new(SettingsOpenKind.Plugin, "插件", "插件仓库、本地插件、测试版与单独更新规则",
+        new(Updates, "插件", Updates == Repositories ? "插件仓库、本地插件、测试版与单独更新规则" :
+            "单独更新规则，插件仓库和本地插件请打开实验性页面",
             new("AutoUpdateBehavior", "启动游戏时检查更新", Editor.Startup, "单独设置的插件更新规则优先。"),
             new("CheckPeriodicallyForUpdates", "游戏运行期间定期检查更新"),
             new("SendUpdateNotificationToChat", "在聊天栏显示可用更新通知"),
             new("UpdateDisabledPlugins", "自动更新时包含已禁用的插件"),
             new("UpdateDisabledPluginsOnManualUpdate", "手动更新时一并更新其他已禁用的插件")),
-        new(SettingsOpenKind.ServerInfoBar, "信息栏", "基本信息栏条目显隐与排序",
+        new(InfoBar, "信息栏", "基本信息栏条目显隐与排序",
             new("DtrSwapDirection", "从服务器信息栏向右展开"),
             new("DtrSpacing", "基本信息栏条目间距", Editor.Spacing)),
-        new(SettingsOpenKind.Experimental, "实验性", "开发者模式、调试端口和 ReShade 处理模式",
-            new Option("PluginUiBackgroundBlurStrength", "插件窗口毛玻璃强度", Editor.Blur, "仅对已适配的插件生效，设为 0 关闭。")),
+        new(Experimental, "实验性", Repositories == Experimental ? "插件仓库、本地插件、测试版与开发者模式" :
+            "开发者模式、调试端口和 ReShade 处理模式",
+            typeof(SettingsOpenKind).Assembly.GetType("Dalamud.Configuration.Internal.DalamudConfiguration")
+                ?.GetProperty("PluginUiBackgroundBlurStrength") != null
+                ? [new Option("PluginUiBackgroundBlurStrength", "插件窗口毛玻璃强度", Editor.Blur, "仅对已适配的插件生效，设为 0 关闭。")]
+                : Array.Empty<Option>()),
     ];
 
     private readonly object config;

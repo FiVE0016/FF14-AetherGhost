@@ -21,6 +21,15 @@ public sealed class Configuration
     public float SnapDistance { get; set; } = 10;
     public bool HideToCorner { get; set; }
     public bool CornerButtonHoverOnly { get; set; }
+    internal const uint DefaultCornerButtonColor = 0xFF000000u;
+    internal const int DefaultCornerButtonTransparency = 56;
+    public uint CornerButtonColor { get; set; } = DefaultCornerButtonColor;
+    private int cornerButtonTransparency = DefaultCornerButtonTransparency;
+    public int CornerButtonTransparency
+    {
+        get => cornerButtonTransparency;
+        set => cornerButtonTransparency = Math.Clamp(value, 0, 100);
+    }
     public ExpandButtonCorner ExpandCorner { get; set; } = ExpandButtonCorner.TopRight;
     public bool LogFrameStats { get; set; }
     public bool ConfirmGroupClose { get; set; }

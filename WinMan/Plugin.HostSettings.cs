@@ -43,13 +43,13 @@ internal sealed partial class WindowManagerModule
         {
             ToolboxHelp.SameLineIfFits(6 * em);
             // The repository and DTR pages have no searchable SettingsEntry rows.
-            var direct = groups.FirstOrDefault(g => g.Tab is SettingsOpenKind.Plugin or SettingsOpenKind.ServerInfoBar &&
+            var direct = groups.FirstOrDefault(g => (g.Tab == HostSettings.Repositories || g.Tab == HostSettings.InfoBar) &&
                 (g.Name.Contains(query) || g.Native.Contains(query) || g.Options.Any(o => o.Matches(query))));
             if (direct != null)
             {
                 if (ImGui.Button("原版" + direct.Name)) OpenHostTab(direct.Tab);
             }
-            else if (ImGui.Button("原版搜索")) OpenHostTab(SettingsOpenKind.General, query);
+            else if (ImGui.Button("原版搜索")) OpenHostTab(groups[0].Tab, query);
         }
 
         if (!hostUnavailable)

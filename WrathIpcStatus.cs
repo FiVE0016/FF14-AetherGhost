@@ -11,7 +11,6 @@ internal sealed class WrathIpcStatus : IDisposable
         BindingFlags.Static | BindingFlags.NonPublic)!;
     private static Session? patchedSession;
 
-    private readonly DailyStartup daily;
     private readonly IDalamudPluginInterface pi;
     private readonly IFramework framework;
     private readonly IPluginLog log;
@@ -20,9 +19,8 @@ internal sealed class WrathIpcStatus : IDisposable
     private long nextWarning;
     private volatile bool disposed;
 
-    internal WrathIpcStatus(DailyStartup daily, IDalamudPluginInterface pi, IFramework framework, IPluginLog log)
+    internal WrathIpcStatus(IDalamudPluginInterface pi, IFramework framework, IPluginLog log)
     {
-        this.daily = daily;
         this.pi = pi;
         this.framework = framework;
         this.log = log;
@@ -35,7 +33,7 @@ internal sealed class WrathIpcStatus : IDisposable
 
     private void Update(IFramework _)
     {
-        if (disposed || !daily.Ready)
+        if (disposed)
             return;
         var now = Environment.TickCount64;
         try

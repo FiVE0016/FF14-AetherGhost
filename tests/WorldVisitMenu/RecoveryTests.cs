@@ -39,8 +39,7 @@ internal static class RecoveryTests
         foreach (var (name, housing, expected) in new[]
         {
             ("SelectString", true, CrystalPage.Root), ("SelectString", false, CrystalPage.Root),
-            ("HousingSelectBlock", true, CrystalPage.Ward), ("WorldTravelSelect", false, CrystalPage.WorldList),
-            ("DRFastWorldTravel", false, CrystalPage.Daily)
+            ("HousingSelectBlock", true, CrystalPage.Ward), ("WorldTravelSelect", false, CrystalPage.WorldList)
         })
         {
             var probe = new DepartureSweep(0);

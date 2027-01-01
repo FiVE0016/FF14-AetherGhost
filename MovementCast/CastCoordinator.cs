@@ -189,18 +189,6 @@ internal sealed unsafe class CastCoordinator : IDisposable
     {
         if (framework.IsInFrameworkUpdateThread && client.IsPvP)
             return use.Original(self, type, id, target, extra, mode, combo, area);
-        if (type == ActionType.Action && mode == ActionManager.UseActionMode.None &&
-            manual != null && manual.CheckDailyStance(self, id) is { } allow)
-        {
-            if (!allow)
-            {
-                if (area != null) *area = false;
-                return false;
-            }
-            var submitted = use.Original(self, type, id, target, extra, mode, combo, area);
-            manual.StanceReceipt(id, submitted);
-            return submitted;
-        }
         // Yield to recent button and macro requests without touching their queue.
         if (!RaiseWrath.InRotation && (mode==ActionManager.UseActionMode.Macro ||
             mode==ActionManager.UseActionMode.None && PluginActionScope.Match((uint)type,id)==null))
@@ -248,11 +236,13 @@ internal sealed unsafe class CastCoordinator : IDisposable
         var watch = sampling && type == ActionType.Action && framework.IsInFrameworkUpdateThread && self != null;
         var sequence = watch ? self->LastUsedActionSequence : (ushort)0;
         var track = false;
-        (int Client, int Native) times = (-1, -1);
+        var duration = -1;
         try
         {
             track = watch && evadeEnabled() && escape.OrdinaryCast(id);
-            if (track) times = DailyTiming.SampleCast(id);
+            // Sample before use consumes Swiftcast or Dualcast.
+            if (track && id is > 0 and < 1_000_000 && ActionManager.MemberFunctionPointers.GetAdjustedCastTime != null)
+                duration = ActionManager.GetAdjustedCastTime(ActionType.Action, id, true);
         }
         catch (Exception ex) { ReportError(ex); }
         var sentAt = Environment.TickCount64;
@@ -265,7 +255,7 @@ internal sealed unsafe class CastCoordinator : IDisposable
             {
                 var source = RaiseExecution.FixedTarget(id, target) ? "复活协调" : AutomaticCaller();
                 if (track)
-                    escape.Submitted(id, self->LastUsedActionSequence, sentAt, source ?? "手动或未分类", times.Client, times.Native);
+                    escape.Submitted(id, self->LastUsedActionSequence, sentAt, source ?? "手动或未分类", duration, duration);
                 if (enabled() && result && self->CastActionId == id &&
                     self->CastTimeTotal - self->CastTimeElapsed >= 0.8f && source is not (null or "复活协调"))
                     retries.Start(source, id, self->LastUsedActionSequence, sentAt, (int)(self->CastTimeTotal * 1000));

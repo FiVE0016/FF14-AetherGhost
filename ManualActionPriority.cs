@@ -67,7 +67,6 @@ internal sealed unsafe partial class ManualActionPriority : IDisposable
         this.chat = chat;
         this.raising = raising;
         this.reservingInstant = reservingInstant;
-        travelState = pi.GetIpcSubscriber<string>("MappingTheRealm.GetNavigationStatus");
         Boss = new(pi, log, prefs);
         rejections = new(pi, Rejected);
         diagnostics = new(toasts, log, prefs);
@@ -152,13 +151,6 @@ internal sealed unsafe partial class ManualActionPriority : IDisposable
     internal bool? QueueDecision(uint spell, ulong target, RaiseManualQueue queue)
     {
         if (PluginActionScope.Match((uint)ActionType.Action,spell)!=null) return null;
-        // BMR consumes a queued request and returns false to its caller. Keep
-        // verified automatic stances on the native path, in either hook order.
-        if (DailyStance(spell))
-        {
-            StanceNote(spell, "Daily 自动盾姿绕过 BMR 手动队列");
-            return false;
-        }
         if (!Local || !prefs.Current.ManualActionPriority) return null;
         var automatic = RaiseWrath.InRotation;
         if (!automatic && !inSlot)

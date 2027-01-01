@@ -10,15 +10,17 @@ internal sealed unsafe partial class DockManager
     // ImGui draws no background. Clip only the button's own borderless HWND.
     private readonly Dictionary<uint, (nint Handle, int Size, ExpandButtonCorner Corner)> cornerRegions = [];
 
-    private static void SetCornerOpacity(ImGuiWindowPtr window, bool show, uint alpha)
+    private static uint CornerViewportColor(ImGuiWindowPtr window, uint color)
     {
-        if (!window.ViewportOwned || window.Viewport.Handle == null) return;
+        if (!window.ViewportOwned || window.Viewport.Handle == null) return color;
         ref var view = ref window.Viewport.Handle->ImGuiViewport;
-        if (view.ID != window.ID || view.ID == ImGui.GetMainViewport().ID) return;
-        // Detached Windows surfaces may clear to opaque black. Keep their hit region alive
-        // even when no geometry is drawn, without applying opacity to the game viewport.
-        if (ImGui.GetPlatformIO().PlatformSetWindowAlpha != null)
-            window.Viewport.Handle->Alpha = (show ? alpha : 1u) / 255f;
+        if (view.ID != window.ID || view.ID == ImGui.GetMainViewport().ID ||
+            ImGui.GetPlatformIO().PlatformSetWindowAlpha == null) return color;
+        // The detached surface may clear to opaque black. Apply alpha once to the
+        // platform surface and leave its RGB fill solid. Keep a live hit region at zero.
+        var alpha = color >> 24;
+        window.Viewport.Handle->Alpha = Math.Max(1u, alpha) / 255f;
+        return alpha == 0 ? 0u : color | 0xFF000000u;
     }
 
     private void ClipCornerViewport(ImGuiWindowPtr window, ExpandButtonCorner corner, float size)

@@ -9,7 +9,7 @@ using Binding = LocalToolkit.BossRotationTargetAdapter.Bindings;
 namespace LocalToolkit;
 
 internal sealed partial class AoePositionModule(
-    IDalamudPluginInterface pi, ToolboxPreferences preferences, DailyStartup daily, IFramework framework,
+    IDalamudPluginInterface pi, ToolboxPreferences preferences, IFramework framework,
     IClientState client, ICondition condition, IObjectTable objects, ITargetManager targets, IDataManager data,
     IPluginLog log, TargetPriorityModule priority, SheathedAutomationModule automation,
     CombatApproach? approach, WrathTankTargetAdapter wrath)
@@ -28,12 +28,12 @@ internal sealed partial class AoePositionModule(
 
     internal ToolboxPreferences Preferences => preferences;
     internal bool Enabled => preferences.Current.AutoAoePosition || preferences.Current.MaintainCombatRange;
-    internal string Status => !preferences.Current.AutoAoePosition ? "群攻自动站位未开启。" : !daily.Ready ? daily.Status :
+    internal string Status => !preferences.Current.AutoAoePosition ? "群攻自动站位未开启。" :
         Environment.TickCount64 - lastTick > 1000 ? "等待 BossMod 实时战斗接口。" : status;
 
     internal void Apply(object manager, Binding binding)
     {
-        if (!daily.Ready || !framework.IsInFrameworkUpdateThread) return;
+        if (!framework.IsInFrameworkUpdateThread) return;
         var now = lastTick = Environment.TickCount64;
         if (!binding.Reborn) rangeStatus = "仅适用于 BossMod Reborn。";
         if (now < retryAt) return;
@@ -53,7 +53,7 @@ internal sealed partial class AoePositionModule(
 
     internal void ApplyRange(object manager, Binding binding)
     {
-        if (!daily.Ready || !framework.IsInFrameworkUpdateThread || !binding.Reborn) return;
+        if (!framework.IsInFrameworkUpdateThread || !binding.Reborn) return;
         var now = Environment.TickCount64;
         if (preferences.Current.MaintainCombatRange && now >= nextRangeRetry)
         {

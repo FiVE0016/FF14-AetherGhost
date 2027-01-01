@@ -5,26 +5,17 @@ using Dalamud.Plugin.Services;
 namespace LocalToolkit.WinMan;
 
 // IPC carries only primitive types, so either plugin can be unloaded and upgraded independently.
-internal sealed class DredgenBridge : IDisposable
+internal sealed class DredgenBridge
 {
     private readonly ICallGateSubscriber<int> state;
     private readonly ICallGateSubscriber<string, bool, bool> control;
-    private readonly ICallGateProvider<bool> maintenance;
     private readonly IPluginLog log;
-    private readonly bool registered;
 
-    internal DredgenBridge(IDalamudPluginInterface pi, ToolboxPreferences preferences, IPluginLog log)
+    internal DredgenBridge(IDalamudPluginInterface pi, IPluginLog log)
     {
         this.log = log;
         state = pi.GetIpcSubscriber<int>("Dredgen.State.v1");
         control = pi.GetIpcSubscriber<string, bool, bool>("Dredgen.Control.v1");
-        maintenance = pi.GetIpcProvider<bool>("LocalToolkit.Maintenance.v1");
-        try
-        {
-            maintenance.RegisterFunc(() => preferences.Current.DailyMaintenance);
-            registered = true;
-        }
-        catch (Exception e) { log.Warning("维护状态联动未启用。{Error}", DiagnosticPrivacy.Error(e)); }
     }
 
     internal static bool? Value(int state, string key)
@@ -53,10 +44,5 @@ internal sealed class DredgenBridge : IDisposable
             log.Warning("DREDGEN 暂不可用。{Error}", DiagnosticPrivacy.Error(e));
             return false;
         }
-    }
-
-    public void Dispose()
-    {
-        if (registered) maintenance.UnregisterFunc();
     }
 }

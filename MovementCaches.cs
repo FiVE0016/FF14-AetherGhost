@@ -8,6 +8,5 @@ internal static partial class ReloadBridge
         EvadeNavigation.ClearCache();
         VnavNavigation.ClearCache();
         NavexNavigation.ClearCache();
-        WinMan.DailyFeatureAccess.ClearCache();
     }
 }

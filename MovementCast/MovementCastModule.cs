@@ -82,7 +82,7 @@ internal sealed class MovementCastModule : IDisposable
         nextCheck = now + 2_000;
         var config = preferences.Current;
         var standalone = pi.InstalledPlugins.Any(plugin => plugin.InternalName == "MovementCastCoordinator" && plugin.IsLoaded);
-        var needed = config.GuardAutomaticStance || config.ManualActionPriority || config.CoordinateMovementAndCast || config.EvadeBeforeCast ||
+        var needed = config.ManualActionPriority || config.CoordinateMovementAndCast || config.EvadeBeforeCast ||
             config.ManualTargetPriority || config.AttackWithoutTarget || config.PauseAutomationWhenSheathed ||
             config.SmartEvade || config.WaitForFirstCountdown || (config.CliffGuard && config.CliffGuardDash);
         if (!needed || standalone)

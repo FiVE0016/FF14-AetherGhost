@@ -72,12 +72,27 @@ internal sealed class CrystalOpening
         var target = objects.SearchById(Instance);
         if (target == null) return Decision.Stop;
         var idle = !responding && !Seen && Ready(flags, objects.LocalPlayer, target);
+#if JOURNAL
+        bool firstFeedback = responding && !Seen;
+#endif
         var decision = Sample(now, target.GameObjectId, idle, responding, lastStateError);
+#if JOURNAL
+        if (firstFeedback && decision == Decision.Observe)
+            JourneyJournal.Motion("水晶菜单反馈", $"交互 {Attempts}/3，已见菜单反馈");
+#endif
         if (decision == Decision.Open)
         {
             var system = TargetSystem.Instance();
             if (system == null || TargetSystem.MemberFunctionPointers.InteractWithObject == null)
                 return Decision.Stop;
+#if JOURNAL
+            if (JourneyJournal.Enabled && objects.LocalPlayer is { } self)
+            {
+                var delta = target.Position - self.Position;
+                var angle = MathF.IEEERemainder(MathF.Atan2(delta.X, delta.Z) - self.Rotation, MathF.Tau);
+                JourneyJournal.Motion("请求水晶交互", $"交互 {Attempts}/3，距离 {delta.Length():F2} 米，交互前相对方位 {angle * 180 / MathF.PI:+0;-0;0}°");
+            }
+#endif
             system->InteractWithObject((NativeObject*)target.Address, false);
         }
         return decision;

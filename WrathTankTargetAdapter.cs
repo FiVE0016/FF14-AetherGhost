@@ -23,7 +23,6 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
     private const int UnknownEnmity = -2;
     private const long PressureWindow = 8_000;
     private static WrathTankTargetAdapter? active;
-    private readonly DailyStartup daily;
     private readonly IDalamudPluginInterface pi;
     private readonly ToolboxPreferences preferences;
     private readonly IFramework framework;
@@ -50,13 +49,12 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
     private volatile bool disposed;
     private volatile string status = "坦克移动选敌已关闭。";
 
-    internal WrathTankTargetAdapter(DailyStartup daily, IDalamudPluginInterface pi, ToolboxPreferences preferences, IFramework framework,
+    internal WrathTankTargetAdapter(IDalamudPluginInterface pi, ToolboxPreferences preferences, IFramework framework,
         IClientState client, ICondition condition, IObjectTable objects, IDataManager data, IPluginLog log,
         Func<bool> protectedTarget, Func<bool> automationPaused, ITargetManager? targets = null,
         Func<ulong>? manualLock = null, Func<bool>? borrowedTarget = null, Action<uint, ulong>? requestApproach = null,
         Action<ulong>? preferReachableTarget = null)
     {
-        this.daily = daily;
         this.pi = pi;
         this.preferences = preferences;
         this.framework = framework;
@@ -136,17 +134,16 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
     private void Update(IFramework _)
     {
         if (disposed) return;
-        try { UpdateFloor(daily.Ready); }
+        try { UpdateFloor(true); }
         catch (Exception error) { ClearFloor(); Warn(error); }
-        Emergency.Update(daily.Ready);
-        Raises.Execution?.Tick(daily.Ready);
-        if (!daily.Ready || !preferences.Current.MaintainCombatRange || !IsPvE() ||
+        Emergency.Update(true);
+        Raises.Execution?.Tick(true);
+        if (!preferences.Current.MaintainCombatRange || !IsPvE() ||
             !condition[ConditionFlag.InCombat] || condition[ConditionFlag.Mounted])
             strike = default;
-        if (!WantsNorth || !daily.Ready || !condition[ConditionFlag.InCombat] || client.IsPvP ||
+        if (!WantsNorth || !condition[ConditionFlag.InCombat] || client.IsPvP ||
             objects.LocalPlayer is not { IsDead: false, ClassJob.RowId: 41 })
             deferred = default;
-        if (!daily.Ready) return;
         if (!preferences.Current.AutoAoePosition) areaSample = default;
 
         try

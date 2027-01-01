@@ -101,7 +101,7 @@ internal sealed partial class WrathTankTargetAdapter
         if (previous != null) UnpatchNorth(previous);
     }
 
-    private bool NorthActive => WantsNorth && AutomaticReserveReady && daily.Ready &&
+    private bool NorthActive => WantsNorth && AutomaticReserveReady && true &&
         condition[ConditionFlag.InCombat] && !condition[ConditionFlag.Mounted] &&
         !automationPaused() && !reviewingCoil && north?.InOpener == false;
 

@@ -15,7 +15,6 @@ internal sealed partial class WindowManagerModule
     private readonly IPluginLog log;
     private readonly IFramework framework;
     private readonly ICondition condition;
-    private readonly DutyGuideTitle dutyGuide;
     private readonly WindowConfigurationStore configStore;
     private readonly Configuration config;
     private readonly DockManager? manager;
@@ -29,6 +28,7 @@ internal sealed partial class WindowManagerModule
     private readonly Action? drawTranslations;
     private bool open = true;
     private bool focusRequested;
+    private bool cornerAppearanceDirty;
     private string filter = string.Empty;
     private string? error;
     private string? commandNotice;
@@ -38,7 +38,6 @@ internal sealed partial class WindowManagerModule
 
     public WindowManagerModule(IDalamudPluginInterface pluginInterface, ICommandManager commandManager,
         IPluginLog pluginLog, IFramework pluginFramework, IClientState pluginClientState, ICondition condition, IGameInteropProvider interop,
-        DutyGuideTitle dutyGuide,
         Func<InstallerIconRepair, ToolSections>? createMaintenance = null, Action? drawCombat = null, Action? drawItems = null,
         Action? drawTranslations = null, ToolboxPreferences? preferences = null,
         DredgenBridge? dredgen = null, ITextureProvider? textures = null, NavigationManager? navigation = null,
@@ -50,7 +49,6 @@ internal sealed partial class WindowManagerModule
         log = pluginLog;
         framework = pluginFramework;
         this.condition = condition;
-        this.dutyGuide = dutyGuide;
         this.drawCombat = drawCombat;
         this.dredgen = dredgen;
         this.preferences = preferences;
@@ -88,7 +86,7 @@ internal sealed partial class WindowManagerModule
         windowCommandRegistered = commands.AddHandler("/windowfix", new CommandInfo(OnCommand)
         {
             AllowedInMacros = true,
-            HelpMessage = "打开 AETHER GHOST。search 关键词 搜索并定位功能。hotbar 打开热键栏，keys 设置快捷键。travel 打开轨道转移，保留 world 跨服入口。mouse 关闭鼠标穿透。plugins 打开插件中心，settings 打开卫月设置。quick 切换 PvP 战斗小窗。hideall、showall、toggleall 控制全部卫月窗口。restore 还原组合尺寸，reset 解除全部组合。memory 打开内存诊断，diagnose 记录缩放诊断，icons 重读开发插件图标。",
+            HelpMessage = "打开 AETHER GHOST。guide 新手教程，search 关键词 搜索并定位功能。hotbar 打开热键栏，keys 设置快捷键。travel 打开轨道转移，保留 world 跨服入口。mouse 关闭鼠标穿透。plugins 打开插件中心，settings 打开卫月设置。quick 切换 PvP 战斗小窗。hideall、showall、toggleall 控制全部卫月窗口。restore 还原组合尺寸，reset 解除全部组合。memory 打开内存诊断，diagnose 记录缩放诊断，icons 重读开发插件图标。",
         });
         pi.UiBuilder.Draw += Draw;
         pi.UiBuilder.OpenMainUi += Show;
@@ -104,7 +102,9 @@ internal sealed partial class WindowManagerModule
     private void Save()
     {
         // 退出时即使还在跑渲染回调，也不要覆盖已保存的配置和上一份备份。
-        if (!framework.IsFrameworkUnloading) configStore.Save(config);
+        if (framework.IsFrameworkUnloading) return;
+        configStore.Save(config);
+        cornerAppearanceDirty = false;
     }
     private void Show()
     {
@@ -140,6 +140,12 @@ internal sealed partial class WindowManagerModule
     private void OnCommand(string command, string arguments)
     {
         var argument = arguments.Trim().ToLowerInvariant();
+        if (argument is "guide" or "新手教程")
+        {
+            Navigate(ToolPage.Tutorial);
+            Show();
+            return;
+        }
         if (argument == "stop")
         {
             if (navigation?.WorldVisit is { } world) world.StopTravel();
@@ -248,10 +254,23 @@ internal sealed partial class WindowManagerModule
     private void Draw()
     {
         if (disposed || framework.IsFrameworkUnloading) return;
+        // Preview on every drag frame, write the layout only once on release.
+        if (cornerAppearanceDirty && !ImGui.IsMouseDown(ImGuiMouseButton.Left)) Save();
         try { manager?.Initialize(); }
         catch (Exception ex) { error = DiagnosticPrivacy.Error(ex); log.Error("窗口管理初始化失败，{Error}", error); manager?.Dispose(); }
         if (manager?.MouseFrame == ImGui.GetFrameCount()) WindowMouse.Inhibit();
-        if (!open) return;
+        if (TutorialGuide?.TryAutoOpen() == true)
+        {
+            welcomePending = false;
+            Navigate(ToolPage.Tutorial);
+            open = focusRequested = true;
+        }
+        else if (TutorialGuide?.AwaitingTurn == true && !focusRequested) return;
+        if (!open)
+        {
+            LeaveTutorial();
+            return;
+        }
         using var appearance = BeginUiAppearance();
         using var theme = new ToolboxUi.Theme(CurrentTransparency);
         try
@@ -259,6 +278,7 @@ internal sealed partial class WindowManagerModule
             ToolboxUi.Favorite = DrawFavorite;
             ToolboxUi.OpenTopic = GoToTopic;
             if (open) DrawSettings();
+            if (!open) LeaveTutorial();
         }
         finally { ToolboxUi.Favorite = null; ToolboxUi.OpenTopic = null; ToolboxUi.Jump = null; }
     }
@@ -367,10 +387,7 @@ internal sealed partial class WindowManagerModule
                     ImGui.TextUnformatted($"{i + 1}. {MemberTitle(member)}");
                     if (ImGui.IsItemHovered())
                     {
-                        ImGui.BeginTooltip();
-                        ImGui.TextUnformatted(DutyGuideTitle.Matches(member.NativeName)
-                            ? MemberTitle(member) + DutyGuideTitle.WindowId : member.LiveName);
-                        ImGui.EndTooltip();
+                        ImGui.SetTooltip(member.LiveName);
                     }
                     ImGui.TableNextColumn();
                     DrawOwnerPicker(member);
@@ -526,7 +543,10 @@ internal sealed partial class WindowManagerModule
         ImGui.EndDisabled();
         ToolboxHelp.Inline(WindowHelpTopics.CornerButtonHoverOnly);
         if (hideToCorner)
-            ImGui.TextWrapped("点击角落的黑色半透明三角形即可收起或展开，在原处再点一次就能切回。关闭组合请点标题栏右侧的「关闭组合」。无边框全屏时按钮在页签行右侧。");
+        {
+            DrawCornerAppearance();
+            ImGui.TextWrapped("点击角落的三角形收起组合，再点原处展开。关闭组合请点标题栏右侧的「关闭组合」。无边框全屏时按钮在页签行右侧。");
+        }
         var snap = config.SnapOnRelease;
         if (ToolboxUi.Toggle("组合拖动结束后贴近屏幕边缘", ref snap)) { config.SnapOnRelease = snap; changed = true; }
         ToolboxHelp.Inline(WindowHelpTopics.SnapEdges);
@@ -537,6 +557,38 @@ internal sealed partial class WindowManagerModule
             ToolboxHelp.Inline(WindowHelpTopics.SnapRange);
         }
         if (changed) Save();
+    }
+
+    private void DrawCornerAppearance()
+    {
+        var color = ImGui.ColorConvertU32ToFloat4(config.CornerButtonColor);
+        var rgb = new Vector3(color.X, color.Y, color.Z);
+        if (ImGui.ColorEdit3("三角形颜色", ref rgb, ImGuiColorEditFlags.NoInputs))
+        {
+            config.CornerButtonColor = ImGui.ColorConvertFloat4ToU32(new(rgb, 1));
+            cornerAppearanceDirty = true;
+        }
+        var transparency = config.CornerButtonTransparency;
+        ImGui.TextUnformatted("三角形透明度");
+        ToolboxHelp.SameLineIfFits(ImGui.GetFontSize() * 8);
+        ImGui.SetNextItemWidth(Math.Min(ImGui.GetContentRegionAvail().X, ImGui.GetFontSize() * 15));
+        if (ImGui.SliderInt("##cornerTransparency", ref transparency, 0, 100, "%d%%", ImGuiSliderFlags.AlwaysClamp))
+        {
+            config.CornerButtonTransparency = transparency;
+            cornerAppearanceDirty = true;
+        }
+        ImGui.TextWrapped("0% 为实色，100% 时移入角落才会显示。");
+        if (ImGui.Button("恢复三角形默认外观"))
+        {
+            config.CornerButtonColor = Configuration.DefaultCornerButtonColor;
+            config.CornerButtonTransparency = Configuration.DefaultCornerButtonTransparency;
+            cornerAppearanceDirty = true;
+        }
+        ToolboxHelp.SameLineIfFits(ImGui.CalcTextSize("预览").X + ImGui.GetStyle().ItemSpacing.X + 40);
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted("预览");
+        ImGui.SameLine();
+        DockManager.DrawCornerPreview(config);
     }
 
     private static void DrawPerformanceStats(DockManager dockManager)
@@ -687,6 +739,7 @@ internal sealed partial class WindowManagerModule
     public void Dispose()
     {
         if (disposed) return;
+        if (cornerAppearanceDirty) Save();
         disposed = true;
         overlap?.Dispose();
         menuRoute?.Dispose();

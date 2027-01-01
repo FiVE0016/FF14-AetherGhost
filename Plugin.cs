@@ -15,8 +15,6 @@ public sealed partial class Plugin : IDisposable
 #endif
     private readonly MemoryMonitor? memory;
     private readonly ICommandManager commands;
-    private readonly DailyStartup daily;
-    private readonly DailyTiming? timing;
     private readonly MonitorModule? monitor;
     private readonly ManualActionPriority? manualActions;
     private readonly RetryModule? retry;
@@ -65,6 +63,7 @@ public sealed partial class Plugin : IDisposable
     {
         this.commands = commands;
         ReloadBridgeMigration.BeforeInstall(log);
+        var starterGuide = WindowManagerModule.CreateGuide(pi, log);
         var storage = ConfigStorage.Open(pi.ConfigFile.FullName, files);
         var preferences = new ToolboxPreferences(LoadPreferences(storage, log), storage.Save);
         ShortcutKeys.Attach(preferences, () => pi.UiBuilder.WindowHandlePtr);
@@ -75,7 +74,6 @@ public sealed partial class Plugin : IDisposable
             log.Information("隐藏卫月开发者模式提示 {HideNotice}。", preferences.Current.HideDeveloperModeNotice);
         }
         catch (Exception ex) { log.Warning("开发者模式提示过滤未加载。{Error}", DiagnosticPrivacy.Error(ex)); }
-        daily = new DailyStartup(pi, framework, preferences, log);
         try
         {
             manualActions = preferences.ManualActions = new(pi, interop, framework, clientState, condition, objects,
@@ -83,10 +81,8 @@ public sealed partial class Plugin : IDisposable
                 () => wrathTankTarget?.Raises.Execution?.ReservingInstant == true);
         }
         catch (Exception ex) { log.Warning("手动技能优先未加载。{Error}", DiagnosticPrivacy.Error(ex)); }
-        try { timing = new(pi, framework, clientState, objects, chat, log, data); }
-        catch (Exception error) { log.Warning("[技能计时] 初始化失败。{Error}", DiagnosticPrivacy.Error(error)); }
-        bridge = new(pi, preferences, log);
-        try { translations = new PluginTranslationManager(daily, preferences, pi, framework, log); }
+        bridge = new(pi, log);
+        try { translations = new PluginTranslationManager(preferences, pi, framework, log); }
         catch (Exception error) { log.Warning(error, "插件汉化管理器未加载。"); }
         try
         {
@@ -113,7 +109,7 @@ public sealed partial class Plugin : IDisposable
         }
         try
         {
-            sheathedAutomation = new SheathedAutomationModule(daily, pi, preferences, framework, clientState, condition, objects, log, navigation,
+            sheathedAutomation = new SheathedAutomationModule(pi, preferences, framework, clientState, condition, objects, log, navigation,
                 () => targetPriority?.HasManualAttackTarget() == true,
                 () => movementCast?.SkillGuardReady == true && targetPriority?.WrathGuardReady == true) { Party = party };
         }
@@ -141,7 +137,7 @@ public sealed partial class Plugin : IDisposable
         }
         try
         {
-            wrathIpcStatus = new WrathIpcStatus(daily, pi, framework, log);
+            wrathIpcStatus = new WrathIpcStatus(pi, framework, log);
         }
         catch (Exception ex)
         {
@@ -149,7 +145,7 @@ public sealed partial class Plugin : IDisposable
         }
         try
         {
-            targetPriority = new TargetPriorityModule(daily, pi, preferences, interop, commands, framework, clientState,
+            targetPriority = new TargetPriorityModule(pi, preferences, interop, commands, framework, clientState,
                 condition, objects, targets, data, chat, log, lifecycle, scanner, partySupport, () => sheathedAutomation?.IsPaused() == true,
                 () => movementCast?.Enabled == true || movementCast?.EvadeEnabled == true, action => movementCast?.ShouldDelayBossAction(action) == true,
                 () => wrathIpcStatus?.Availability ?? WrathIpcAvailability.Unavailable,
@@ -168,7 +164,7 @@ public sealed partial class Plugin : IDisposable
         }
         try
         {
-            wrathTankTarget = new WrathTankTargetAdapter(daily, pi, preferences, framework, clientState, condition, objects,
+            wrathTankTarget = new WrathTankTargetAdapter(pi, preferences, framework, clientState, condition, objects,
                 data, log, () => targetPriority?.HasProtectedTarget() == true, () => preferences.ManualActions?.Holding == true || sheathedAutomation?.IsPaused() == true,
                 targets, () => targetPriority?.AttackLock() ?? 0, () => targetPriority?.HasBorrowedTarget() == true,
                 (action, target) => combatApproach?.Request(action, target),
@@ -209,7 +205,7 @@ public sealed partial class Plugin : IDisposable
         {
             if (targetPriority != null && sheathedAutomation != null)
             {
-                positionals = new(pi, preferences, daily, framework, clientState, condition, objects, targets, data,
+                positionals = new(pi, preferences, framework, clientState, condition, objects, targets, data,
                     log, targetPriority, sheathedAutomation, combatApproach, wrathTankTarget);
                 targetPriority.Positionals = positionals;
                 if (wrathTankTarget != null) wrathTankTarget.Positionals = positionals;
@@ -220,7 +216,7 @@ public sealed partial class Plugin : IDisposable
         {
             if (targetPriority != null && sheathedAutomation != null && wrathTankTarget != null)
             {
-                areaPosition = new(pi, preferences, daily, framework, clientState, condition, objects, targets, data,
+                areaPosition = new(pi, preferences, framework, clientState, condition, objects, targets, data,
                     log, targetPriority, sheathedAutomation, combatApproach, wrathTankTarget);
                 targetPriority.AreaPosition = areaPosition;
             }
@@ -231,7 +227,7 @@ public sealed partial class Plugin : IDisposable
             try
             {
                 evade = new(preferences, framework, clientState, condition, objects, targets, party, log,
-                    targetPriority, sheathedAutomation, cliffGuard, wrathTankTarget, daily,
+                    targetPriority, sheathedAutomation, cliffGuard, wrathTankTarget,
                     () => movementCast?.EvadeReady == true && combatApproach?.Busy != true);
                 targetPriority.Evade = evade;
                 wrathTankTarget.EvadeReserveAvailable = () => evade.ReserveAvailable;
@@ -403,11 +399,10 @@ public sealed partial class Plugin : IDisposable
             try { palette = new(pi, gameGui, clientState, condition, objects, data, textures, commands, preferences, chat, log, roleHotbar?.Catalog, navigation?.Flag?.Registered == true) { WorldVisit = navigation?.WorldVisit }; }
             catch (Exception error) { log.Warning("热键栏功能页未加载。{Error}", DiagnosticPrivacy.Error(error)); }
             windowManager = new WindowManagerModule(pi, commands, log, framework, clientState, condition, interop,
-                new DutyGuideTitle(clientState, dutyState, data),
                 installerIcons => MaintenancePanel.CreateMaintenance(retry, iconFix, squadron, installerIcons,
-                    idleKeepAlive, session, daily, developerModeNotice),
+                    idleKeepAlive, session, developerModeNotice),
                 MaintenancePanel.CreateCombat(targetPriority, sheathedAutomation, incomingAutoTarget, movementCast, wrathTankTarget,
-                    playerUtility, daily, positionals, jobGauges, cliffGuard, quickPanel, areaPosition, bossSwitch, navigation, combatApproach, roleHotbar, minimapLayer, pi),
+                    playerUtility, positionals, jobGauges, cliffGuard, quickPanel, areaPosition, bossSwitch, navigation, combatApproach, roleHotbar, minimapLayer, pi),
                 MaintenancePanel.CreateItems(autoPotion, glamourOutfits, cabinetAutoStore, preferences, autoGearset, marketPrices, autoRepair),
                 () =>
                 {
@@ -419,6 +414,7 @@ public sealed partial class Plugin : IDisposable
                 overviewActions: new OverviewActions(bridge, targetPriority, autoPotion, cliffGuard, playerUtility),
                 gamepad: gamepad)
             {
+                TutorialGuide = starterGuide,
                 StopPending = () =>
                 {
                     autoGearset?.CancelPending();
@@ -437,6 +433,7 @@ public sealed partial class Plugin : IDisposable
         memory = MemoryMonitor.Attach(this, preferences, framework, log, ReadMemoryCaches);
 #if JOURNAL
         JourneyJournal.Attach("LocalToolkit",()=>pi.GetPluginConfigDirectory());
+        var movementTrace=new MovementTrace();
         long nextJournal=0;
         JumpEvidence jumpEvidence=default;
         bool jumping=false;
@@ -444,6 +441,8 @@ public sealed partial class Plugin : IDisposable
         void RecordTools(IFramework _)
         {
             JourneyJournal.Pulse();
+            try { movementTrace.Update(clientState,objects,targets,condition,navigation); }
+            catch { movementTrace.Reset(); }
             if(!JourneyJournal.Active || !JourneyJournal.Enabled)
             {
                 jumpEvidence=default;
@@ -526,8 +525,6 @@ public sealed partial class Plugin : IDisposable
         ShortcutKeys.Detach();
         palette?.Dispose();
         developerModeNotice?.Dispose();
-        timing?.Dispose();
-        daily.Dispose();
         translations?.Dispose();
         session?.Dispose();
         if (ppmonCommand)
@@ -540,7 +537,6 @@ public sealed partial class Plugin : IDisposable
         navigation?.Flag?.Dispose();
         navigation?.WorldVisit?.Dispose();
         manualActions?.Dispose();
-        bridge.Dispose();
         quickPanel?.Dispose();
         minimapLayer?.Dispose();
         roleHotbar?.Dispose();

@@ -3,7 +3,7 @@ using LocalToolkit.WinMan;
 namespace LocalToolkit;
 
 // Leave retired page IDs 0 and 8 unused so existing ImGui IDs stay stable.
-internal enum ToolPage { Combat = 1, Windows, Items, Languages, Plugins, Maintenance, Manual, Support = 9, Mobility, HostSettings, Input, WorldVisit }
+internal enum ToolPage { Combat = 1, Windows, Items, Languages, Plugins, Maintenance, Manual, Support = 9, Mobility, HostSettings, Input, WorldVisit, Tutorial }
 
 // Index the existing help registry. There is only one description, command
 // list and set of options regardless of whether a user arrives via search.
@@ -58,7 +58,6 @@ internal sealed record ToolLink(HelpTopic Topic, string Section, ToolPage Page, 
             "BossMod 联动" => "BMR BossMod Reborn 射程",
             "复活统一管理" => "拉人 救人 起死回生 即刻复活",
             "跨小队自动治疗" => "跨队 外队 奶妈",
-            "Daily Routines 兼容" => "DR",
             "职能技能自动切换" => "共享热键栏 职业切换",
             "统一寻路管理" => "导航 跑图 前往旗标 坐骑 最短耗时 最低费用 不许付款",
             _ => "",
@@ -84,7 +83,7 @@ internal sealed record ToolLink(HelpTopic Topic, string Section, ToolPage Page, 
                 t == ToolboxHelp.MinimapOrder ? "小地图层级" :
                 t == ToolboxHelp.QuickPanelOnTop ? "快捷面板置顶" :
                 t == ToolboxHelp.WrathTankTarget ? "坦克仇恨与移动选敌" :
-                t == ToolboxHelp.TankStance || t == ToolboxHelp.StanceGuard ? "进本盾姿" :
+                t == ToolboxHelp.TankStance ? "进本盾姿" :
                 t == ToolboxHelp.Sprint || t == ToolboxHelp.SheathedSprint ? "自动冲刺" :
                 t == ToolboxHelp.SmartEvade || t == ToolboxHelp.EvadePrefer || t == ToolboxHelp.EvadeReserve ||
                     t == ToolboxHelp.EvadeSprint || t == ToolboxHelp.EvadeLog ? "智能位移避险" :
@@ -113,7 +112,6 @@ internal sealed record ToolLink(HelpTopic Topic, string Section, ToolPage Page, 
                 t == MaintenanceHelpTopics.Overlaps ? "重复功能" :
                 t == MaintenanceHelpTopics.Activity ? "最近事件" :
                 t == MemoryHelpTopics.Diagnostics ? "内存诊断" :
-                t == MaintenanceHelpTopics.DailyCompatibility ? "Daily Routines 兼容" :
                 t == MaintenanceHelpTopics.Idle ? "防挂机登出" :
                 t == MaintenanceHelpTopics.Session || t == MaintenanceHelpTopics.ExitCountdown ||
                 t == MaintenanceHelpTopics.DeveloperModeNotice ? "启动与退出" :

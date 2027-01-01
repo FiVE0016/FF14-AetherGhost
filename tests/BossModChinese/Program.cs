@@ -13,8 +13,10 @@ var ctx = AssemblyLoadContext.Default;
 var sdk = args[0]; var dir = args[1];
 ctx.Resolving += (c, n) => { var p = Path.Combine(sdk, n.Name + ".dll"); return File.Exists(p) ? c.LoadFromAssemblyPath(p) : null; };
 var dalamud = ctx.LoadFromAssemblyPath(Path.Combine(sdk, "Dalamud.dll"));
-var h = ctx.LoadFromAssemblyPath(Path.Combine(sdk, "0Harmony.dll")).GetType("HarmonyLib.Harmony")!;
 var kit = new AssemblyLoadContext("TK", true).LoadFromAssemblyPath(args[2]);
+var harmony = (Assembly)kit.GetType("LocalToolkit.TargetHarmonyPatch", true)!
+    .GetMethod("LoadVerifiedHarmony", Stat)!.Invoke(null, null)!;
+var h = harmony.GetType("HarmonyLib.Harmony", true)!;
 var type = kit.GetType("LocalToolkit.BossModChinese", true)!;
 var log = DispatchProxy.Create(dalamud.GetType("Dalamud.Plugin.Services.IPluginLog", true)!, typeof(Proxy));
 var failures = 0;

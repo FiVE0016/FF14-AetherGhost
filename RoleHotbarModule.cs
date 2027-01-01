@@ -48,7 +48,7 @@ internal sealed unsafe class RoleHotbarModule : IDisposable
     private void Update(IFramework _)
     {
         if (Volatile.Read(ref disposed) != 0 || framework.IsFrameworkUnloading) return;
-        var enabled = Preferences.Current.AdaptRoleActions && !Preferences.Current.DailyMaintenance;
+        var enabled = Preferences.Current.AdaptRoleActions;
         var now = Environment.TickCount64;
         if (now < nextCheck && enabled == requested) return;
         requested = enabled;

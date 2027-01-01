@@ -135,7 +135,8 @@ internal static class RaiseBossModTests
         check(select(1, casterA, false) == 1 && select(3, healerB, true) == 3, "disable releases control");
 
         // Read real managed IL into a scratch instruction list. No hooks are registered.
-        var harmony = Assembly.Load("0Harmony");
+        var harmony = (Assembly)toolkit.GetType("LocalToolkit.TargetHarmonyPatch", true)!
+            .GetMethod("LoadVerifiedHarmony", Static)!.Invoke(null, null)!;
         var inspect = harmony.GetType("HarmonyLib.PatchProcessor")!.GetMethod("GetCurrentInstructions",
             [typeof(MethodBase), typeof(int), typeof(ILGenerator)])!;
         var ins = harmony.GetType("HarmonyLib.CodeInstruction")!;

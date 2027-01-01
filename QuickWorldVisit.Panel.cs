@@ -282,7 +282,7 @@ internal sealed partial class QuickWorldVisit
             }
             finally { ImGui.EndCombo(); }
         }
-        ImGui.TextWrapped("优先使用探路者，由它选路并限制传送费。组队、不许付款或探路者不可用时，按所选主城和旗标费用设置出发，自动识别 Daily 或原生选服界面。");
+        ImGui.TextWrapped("优先使用探路者，由它选路并限制传送费。组队、不许付款或探路者不可用时，按所选主城和旗标费用设置出发，使用游戏原生选服界面。");
         var detailed = prefs.Current.WorldVisitDiagnostics;
         if (ImGui.Checkbox("记录跨服诊断", ref detailed)) Save(c => c.WorldVisitDiagnostics = detailed);
         if (registered && ImGui.CollapsingHeader("拖到热键栏 · 回原服和收藏服务器"))

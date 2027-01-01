@@ -14,7 +14,6 @@ internal sealed class OverlapAccess(IDalamudPluginInterface pi, ToolboxPreferenc
     private readonly Dalamud.Plugin.Ipc.ICallGateSubscriber<int> wayfinder = pi.GetIpcSubscriber<int>("Wayfinder.Options.v1");
     private readonly Dalamud.Plugin.Ipc.ICallGateSubscriber<string, bool, bool> setWayfinder =
         pi.GetIpcSubscriber<string, bool, bool>("Wayfinder.Option.v1");
-    private readonly DailyFeatureAccess daily = new(pi);
     private readonly NavigationFeatureAccess navigation = new(pi);
     private readonly UtilityFeatureAccess utilities = new(pi);
     private readonly DutyFeatureAccess duty = new(pi);
@@ -85,7 +84,6 @@ internal sealed class OverlapAccess(IDalamudPluginInterface pi, ToolboxPreferenc
         values["Wayfinder.SkipCutscenes"] = (state & 4) != 0;
         values["Wayfinder.SkipOnAccept"] = (state & 8) != 0;
     }
-    internal bool Maintenance => preferences.Current.DailyMaintenance;
 
     internal string? Profile(string key)
     {
@@ -136,7 +134,6 @@ internal sealed class OverlapAccess(IDalamudPluginInterface pi, ToolboxPreferenc
         }
         return plugin switch
         {
-            "DailyRoutines" when !preferences.Current.DailyMaintenance => daily.Read(option),
             "MappingTheRealm" or "Navex" or "vnavmesh" => navigation.Read(plugin, option),
             "AutoHook" or "Questionable" => utilities.Read(plugin, option),
             "AutoDuty" => duty.Read(plugin, option),
@@ -152,7 +149,6 @@ internal sealed class OverlapAccess(IDalamudPluginInterface pi, ToolboxPreferenc
         var (plugin, option) = Split(key);
         return plugin switch
         {
-            "DailyRoutines" => !preferences.Current.DailyMaintenance && daily.CanChange(option),
             "Navex" or "vnavmesh" or "MappingTheRealm" => navigation.CanChange(plugin, option),
             "Wayfinder" => DredgenBridge.Snapshot(wayfinder) is >= 0 and < 16 &&
                 setWayfinder is { HasFunction: true },
@@ -174,7 +170,6 @@ internal sealed class OverlapAccess(IDalamudPluginInterface pi, ToolboxPreferenc
         if (!CanChange(key) || !Matches(backup, !desired) || Profile(key) != backup.Profile) throw new InvalidOperationException();
         switch (plugin)
         {
-            case "DailyRoutines": daily.Set(option, desired); break;
             case "Navex": case "vnavmesh": case "MappingTheRealm":
                 navigation.Set(plugin, option, desired, backup.Profile); break;
             case "TextAdvance": text.Set(option, desired); break;
